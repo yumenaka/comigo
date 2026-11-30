@@ -25,16 +25,16 @@
   "dependencies": {
     "@alpinejs/persist": "3.17.5",
     "alpinejs": "3.17.5",
-    "i18next": "26.6.0",
-    "i18next-browser-languagedetector": "8.2.4",
+    "i18next": "27.2.10",
+    "i18next-browser-languagedetector": "8.3.1",
     "screenfull": "^6.0.2",
-    "tailwindcss": "4.3.3"
+    "tailwindcss": "4.3.5"
   },
   "devDependencies": {
     "@parcel/transformer-css": "^2.16.4",
     "@tailwindcss/forms": "^0.5.11",
-    "@tailwindcss/postcss": "4.3.3",
+    "@tailwindcss/postcss": "4.3.5",
     "parcel": "^2.16.4",
-    "prettier": "3.9.10"
+    "prettier": "3.10.1"
   }
 }

@@ -2,8 +2,11 @@
 'use strict'
 
 const readerState = {
-    // WASM 初始化只执行一次，后续打开文件复用同一个 Promise，避免重复加载 wasm_exec。
+    // WASM 加载中与成功后复用 Promise；失败后允许下一次打开文件重试。
     wasmReady: null,
+    // 切书使旧会话失效；切换视图或翻页使旧的 DOM 更新失效。
+    session: 0,
+    viewVersion: 0,
     // book 是 WASM 返回的轻量元数据；真实图片按页读取后转成 object URL。
     book: null,
     fileName: '',
@@ -151,7 +154,10 @@ async function loadArchiveWasm() {
         const result = await instantiateArchiveWasm(go.importObject)
         go.run(result.instance)
         return window.ComiGoArchive
-    })()
+    })().catch((error) => {
+        readerState.wasmReady = null
+        throw error
+    })
     return readerState.wasmReady
 }
 
@@ -235,6 +241,7 @@ async function openReaderArchive(file) {
     if (!file) return
     // 每次打开新压缩包前都释放旧 object URL，防止大图阅读时持续占用内存。
     cleanupReaderBook()
+    const session = readerState.session
     readerState.fileName = file.name || ''
     if (isReaderPDF(file)) {
         openReaderPDF(file)
@@ -243,10 +250,14 @@ async function openReaderArchive(file) {
     setReaderStatus(readerText('reader_loading_wasm', 'Loading reader core...'))
     try {
         const archive = await loadArchiveWasm()
+        if (session !== readerState.session) return
         setReaderStatus(readerText('reader_reading_archive', 'Reading archive...'))
-        const book = await archive.open(await readReaderFileArrayBuffer(file), file.name, {
+        const buffer = await readReaderFileArrayBuffer(file)
+        if (session !== readerState.session) return
+        const book = await archive.open(buffer, file.name, {
             sortBy: 'default',
         })
+        if (session !== readerState.session) return
         if (!book || !Array.isArray(book.PageInfos) || book.PageInfos.length === 0) {
             throw new Error(readerText('reader_no_images_found', 'No readable images found in this archive'))
         }
@@ -258,6 +269,7 @@ async function openReaderArchive(file) {
             showToast(readerText('reader_archive_ready', 'Archive ready'), 'success')
         }
     } catch (error) {
+        if (session !== readerState.session) return
         console.error('[reader] open archive failed:', error, getReaderRuntimeInfo())
         setReaderStatus(String(error?.message || error), 'error')
         if (typeof showToast === 'function') {
@@ -337,6 +349,7 @@ function openReaderPDF(file) {
 }
 
 function cleanupReaderBook() {
+    readerState.session++
     // object URL 不会被 GC 自动回收，关闭书籍或重新打开时必须显式 revoke。
     for (const url of readerState.objectURLs.values()) {
         URL.revokeObjectURL(url)
@@ -356,6 +369,9 @@ function cleanupReaderBook() {
 }
 
 function cleanupReaderView() {
+    readerState.viewVersion++
+    cancelAnimationFrame(readerState.centerUpdateRaf)
+    readerState.centerUpdateRaf = null
     if (readerState.observer) {
         readerState.observer.disconnect()
         readerState.observer = null
@@ -549,10 +565,11 @@ function initReaderLazyLoading() {
 async function loadReaderImage(img) {
     const index = parseInt(img.dataset.readerPageIndex, 10)
     if (!Number.isInteger(index) || img.src) return
-    img.src = await getReaderPageObjectURL(index)
+    await setImageElementSrc(img, index)
 }
 
 async function getReaderPageObjectURL(index) {
+    const session = readerState.session
     if (!Number.isInteger(index) || index < 0 || index >= (readerState.book?.PageInfos?.length || 0)) {
         return ''
     }
@@ -569,7 +586,9 @@ async function getReaderPageObjectURL(index) {
             const bytes = await window.ComiGoArchive.readPage(index)
             blob = new Blob([bytes], { type: guessMimeType(page?.name || '') })
         }
-        if (!blob) return ''
+        if (!blob || session !== readerState.session) return ''
+        // 同页并发解压可能已写入缓存，复用它以免丢失需要回收的 URL。
+        if (readerState.objectURLs.has(index)) return readerState.objectURLs.get(index)
         const objectURL = URL.createObjectURL(blob)
         readerState.objectURLs.set(index, objectURL)
         return objectURL
@@ -618,6 +637,7 @@ function resolveReaderCenterPage() {
 }
 
 function scheduleReaderCenterUpdate() {
+    if (!readerState.book || readerState.book.pdf_only || Alpine.store('global').readMode !== 'scroll') return
     if (readerState.centerUpdateRaf !== null) return
     readerState.centerUpdateRaf = requestAnimationFrame(() => {
         readerState.centerUpdateRaf = null
@@ -644,6 +664,7 @@ function saveReaderProgress(pageNum) {
 }
 
 function restoreReaderProgress(book) {
+    const viewVersion = readerState.viewVersion
     if (!book?.id || !Alpine.store('global').saveReadingProgress) return
     const raw = localStorage.getItem(`reader.pageNum.${book.id}`)
     const pageNum = parseInt(raw, 10)
@@ -651,6 +672,7 @@ function restoreReaderProgress(book) {
     const target = document.querySelector(`#ScrollMainArea img[data-scroll-page-num="${pageNum}"]`)
     if (target) {
         requestAnimationFrame(() => {
+            if (viewVersion !== readerState.viewVersion) return
             target.scrollIntoView({ block: 'center' })
             scheduleReaderCenterUpdate()
         })
@@ -747,14 +769,16 @@ function createReaderFlipImage(className) {
     return img
 }
 
+// 图片加载完成后只允许当前视图写入 DOM，避免切书或快速翻页串图。
 async function setImageElementSrc(img, index) {
+    const viewVersion = readerState.viewVersion
     if (!img) return
     if (index < 0 || index >= readerState.book.PageInfos.length) {
         img.removeAttribute('src')
         return
     }
     const url = await getReaderPageObjectURL(index)
-    if (url) {
+    if (url && viewVersion === readerState.viewVersion) {
         img.src = url
         img.alt = readerState.book.PageInfos[index]?.name || `Page ${index + 1}`
     }
@@ -776,7 +800,8 @@ function getReaderFlipStepPrevious() {
 }
 
 async function updateReaderFlipImages() {
-    if (!readerState.book || Alpine.store('global').readMode !== 'flip') return
+    if (!readerState.book || readerState.book.pdf_only || Alpine.store('global').readMode !== 'flip') return
+    const viewVersion = ++readerState.viewVersion
     const elements = getReaderFlipElements()
     const nowPageNum = parseInt(Alpine.store('global').nowPageNum, 10)
     const allPageNum = Alpine.store('global').allPageNum
@@ -798,22 +823,22 @@ async function updateReaderFlipImages() {
         : 'h-dvh w-auto max-w-full object-contain'
     const doublePageClass = 'object-contain w-auto max-h-dvh m-0 select-none max-w-1/2 grow-0'
     const singleImgClass = 'object-contain h-dvh max-w-full max-h-dvh m-0'
-    const adjacentLoads = []
+    const imageLoads = []
 
     // 中间页是当前可见页；左右页只用于拖动/滑出动画，必须提前准备好 src。
     if (!doublePageMode) {
-        await setImageElementSrc(elements.singleImage, nowPageNum - 1)
+        imageLoads.push(setImageElementSrc(elements.singleImage, nowPageNum - 1))
         elements.leftSlide.replaceChildren()
         if (nowPageNum > 1) {
             const prev = createReaderFlipImage(singlePageClass)
             elements.leftSlide.appendChild(prev)
-            adjacentLoads.push(setImageElementSrc(prev, nowPageNum - 2))
+            imageLoads.push(setImageElementSrc(prev, nowPageNum - 2))
         }
         elements.rightSlide.replaceChildren()
         if (nowPageNum < allPageNum) {
             const next = createReaderFlipImage(singlePageClass)
             elements.rightSlide.appendChild(next)
-            adjacentLoads.push(setImageElementSrc(next, nowPageNum))
+            imageLoads.push(setImageElementSrc(next, nowPageNum))
         }
     } else {
         // 双页模式与 /flip 页面保持一致：第一页作为封面单独显示，
@@ -821,8 +846,8 @@ async function updateReaderFlipImages() {
         const hasSecondPage = nowPageNum > 1 && nowPageNum < allPageNum
         const leftIndex = mangaMode ? (hasSecondPage ? nowPageNum : -1) : nowPageNum - 1
         const rightIndex = mangaMode ? nowPageNum - 1 : (hasSecondPage ? nowPageNum : -1)
-        await setImageElementSrc(elements.doubleLeft, leftIndex)
-        await setImageElementSrc(elements.doubleRight, rightIndex)
+        imageLoads.push(setImageElementSrc(elements.doubleLeft, leftIndex))
+        imageLoads.push(setImageElementSrc(elements.doubleRight, rightIndex))
         elements.leftSlide.replaceChildren()
         elements.rightSlide.replaceChildren()
 
@@ -832,7 +857,7 @@ async function updateReaderFlipImages() {
             if (!screenHasSecondPage) {
                 const img = createReaderFlipImage(singleImgClass)
                 container.appendChild(img)
-                adjacentLoads.push(setImageElementSrc(img, pageNum - 1))
+                imageLoads.push(setImageElementSrc(img, pageNum - 1))
                 return
             }
 
@@ -845,8 +870,8 @@ async function updateReaderFlipImages() {
                 container.appendChild(currentImg)
                 container.appendChild(nextImg)
             }
-            adjacentLoads.push(setImageElementSrc(currentImg, pageNum - 1))
-            adjacentLoads.push(setImageElementSrc(nextImg, pageNum))
+            imageLoads.push(setImageElementSrc(currentImg, pageNum - 1))
+            imageLoads.push(setImageElementSrc(nextImg, pageNum))
         }
 
         const previousStep = getReaderFlipStepPrevious()
@@ -860,7 +885,8 @@ async function updateReaderFlipImages() {
     }
 
     // 等待相邻页加载完成再复位 slider，避免快速滑动时动画末端闪白。
-    await Promise.all(adjacentLoads)
+    await Promise.all(imageLoads)
+    if (viewVersion !== readerState.viewVersion) return
     resetReaderFlipSlider()
     updateReaderFlipProgress()
 }
@@ -1468,7 +1494,9 @@ document.addEventListener('DOMContentLoaded', () => {
     Alpine.store('global').onlineBook = false
     setReaderDefaultHeaderTitle()
     normalizeReaderReadMode()
+    const session = readerState.session
     loadArchiveWasm().catch((error) => {
+        if (session !== readerState.session) return
         console.error('[reader] preload wasm failed:', error)
         setReaderStatus(String(error?.message || error), 'error')
     })
