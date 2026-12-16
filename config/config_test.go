@@ -484,3 +484,21 @@ func TestInvalidStoreURLMasksCredentials(t *testing.T) {
 		t.Fatalf("错误地址未脱敏: %v", err)
 	}
 }
+
+// 验证留空跟随系统主机名，显式设置后两种网络共用去掉首尾空白的名称。
+func TestDeviceName(t *testing.T) {
+	host, err := os.Hostname()
+	if err != nil || strings.TrimSpace(host) == "" {
+		host = "comigo"
+	}
+	c := Config{DeviceName: "  "}
+	if c.GetDeviceName() != strings.TrimSpace(host) {
+		t.Fatal("默认设备名称与系统主机名不符")
+	}
+	if err := c.UpdateByJSON(`{"DeviceName":"  阅读器  "}`); err != nil {
+		t.Fatal(err)
+	}
+	if c.GetDeviceName() != "阅读器" {
+		t.Fatal("自定义设备名称未生效")
+	}
+}

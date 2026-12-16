@@ -43,33 +43,28 @@ templ ServerPanel() {
 			if runtime.GOOS != "darwin" {
 				@AutostartConfig()
 			}
-			// 箭头来自内嵌资源，显式信任其 data URL，避免 templ 将其过滤为无效地址。
-			<div class="grid grid-cols-[2.5rem_minmax(0,16rem)_2.5rem] justify-center items-center gap-2 my-3">
-				<button type="button" class="panel-control size-10 border border-base-content/20 rounded shadow-sm cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-50 disabled:cursor-not-allowed" @click="cycleReadingIP(-1)" :disabled="readingIPs.length < 2" :aria-label="i18next.t('previous') + ' IP'">
-					<img src={ templ.SafeURL(assets.GetImageDataSrc("ArrowLeft.png")) } alt="" width="32" height="32" class="mx-auto"/>
-				</button>
-				<div class="w-full aspect-square">
-					<template x-if="readingURL">
+			// 仅局域网共享时生成阅读二维码和网卡切换按钮。
+			<template x-if="info.externalAccess && readingURL">
+				<div class="grid grid-cols-[2.5rem_minmax(0,16rem)_2.5rem] justify-center items-center gap-2 my-3">
+					<button type="button" class="panel-control size-10 border border-base-content/20 rounded shadow-sm cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-50 disabled:cursor-not-allowed" @click="cycleReadingIP(-1)" :disabled="readingIPs.length < 2" :aria-label="i18next.t('previous') + ' IP'">
+						<img src={ templ.SafeURL(assets.GetImageDataSrc("ArrowLeft.png")) } alt="" width="32" height="32" class="mx-auto"/>
+					</button>
+					<div class="w-full aspect-square">
 						<img class="w-full aspect-square bg-white" width="256" height="256" :alt="i18next.t('server_show_qr')" :src="window.ComiGoPath('/api/qrcode.png') + '?qrcode_str=' + encodeURIComponent(readingURL)"/>
-					</template>
+					</div>
+					<button type="button" class="panel-control size-10 border border-base-content/20 rounded shadow-sm cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-50 disabled:cursor-not-allowed" @click="cycleReadingIP(1)" :disabled="readingIPs.length < 2" :aria-label="i18next.t('next') + ' IP'">
+						<img src={ templ.SafeURL(assets.GetImageDataSrc("ArrowRight.png")) } alt="" width="32" height="32" class="mx-auto"/>
+					</button>
 				</div>
-				<button type="button" class="panel-control size-10 border border-base-content/20 rounded shadow-sm cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-50 disabled:cursor-not-allowed" @click="cycleReadingIP(1)" :disabled="readingIPs.length < 2" :aria-label="i18next.t('next') + ' IP'">
-					<img src={ templ.SafeURL(assets.GetImageDataSrc("ArrowRight.png")) } alt="" width="32" height="32" class="mx-auto"/>
-				</button>
+			</template>
+			<div class="flex justify-center items-center gap-1 text-sm">
+				<span class="break-all" x-text="readingURL || '—'"></span>
+				<template x-if="readingURL">
+					@ReadingURLCopy("readingURL")
+				</template>
 			</div>
-			<p class="text-center text-sm break-all" x-text="readingURL || '—'"></p>
-			<button type="button" class="panel-control min-w-28 max-w-full min-h-10 px-3 py-2 text-sm text-center font-semibold border border-black text-black rounded shadow-lg cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 bg-blue-200 hover:bg-indigo-300 transition-colors disabled:opacity-50 disabled:cursor-not-allowed block mx-auto mt-2" @click="copyURL()" :disabled="!readingURL" x-text="i18next.t('server_copy_url')"></button>
 			<table class="w-full table-fixed border-collapse text-sm mt-4" aria-live="polite">
 				<tbody class="divide-y divide-base-content/10">
-					<tr>
-						<th scope="row" class="w-1/2 py-2 pr-3 text-left font-normal" x-text="i18next.t('server_local_ips')"></th>
-						<td class="py-2 text-right tabular-nums break-all">
-							<template x-for="ip in (info.localIPs || [])" :key="ip">
-								<div :class="{ 'font-bold': ip === currentReadingIP }" x-text="ip"></div>
-							</template>
-							<span x-show="!info.localIPs?.length">—</span>
-						</td>
-					</tr>
 					<tr>
 						<th scope="row" class="w-1/2 py-2 pr-3 text-left font-normal" x-text="i18next.t('online_users')"></th>
 						<td class="py-2 text-right font-semibold tabular-nums break-all" x-text="info.onlineUsers ?? '—'"></td>
@@ -129,6 +124,31 @@ templ ServerPanel() {
 		</div>
 	</section>
 	<script>
+		// HTTP 页面可能没有 Clipboard API，保留用户点击触发的本地复制回退。
+		async function copyWithToast(value, success = "server_url_copied") {
+			try {
+				if (navigator.clipboard && window.isSecureContext)
+					await navigator.clipboard.writeText(value);
+				else {
+					const input = document.createElement("textarea");
+					input.value = value;
+					input.style.position = "fixed";
+					input.style.opacity = "0";
+					document.body.appendChild(input);
+					try {
+						input.select();
+						if (!document.execCommand("copy"))
+							throw new Error("copy failed");
+					} finally {
+						input.remove();
+					}
+				}
+				showToast(i18next.t(success), "success");
+			} catch (error) {
+				showToast(i18next.t("server_copy_failed"), "error");
+			}
+		}
+
 		// 复用插件的 REST 接口与网页登录 Cookie；折叠和隐藏时暂停轮询。
 		function serverControl() {
 			return {
@@ -140,9 +160,7 @@ templ ServerPanel() {
 				refreshing: false,
 				selectedReadingIP: "",
 				get readingIPs() {
-					return this.info.externalAccess === false
-						? []
-						: [...new Set(this.info.localIPs || [])];
+					return this.info.externalAccess ? this.info.localIPs || [] : [];
 				},
 				// 默认使用服务出口地址；选择网卡时仅替换主机，保留协议、端口和路径。
 				get readingURL() {
@@ -238,30 +256,6 @@ templ ServerPanel() {
 						this.refreshing = false;
 					}
 				},
-				// HTTP 页面可能没有 Clipboard API，保留用户点击触发的本地复制回退。
-				async copyURL() {
-					try {
-						if (navigator.clipboard && window.isSecureContext)
-							await navigator.clipboard.writeText(this.readingURL);
-						else {
-							const input = document.createElement("textarea");
-							input.value = this.readingURL;
-							input.style.position = "fixed";
-							input.style.opacity = "0";
-							document.body.appendChild(input);
-							try {
-								input.select();
-								if (!document.execCommand("copy"))
-									throw new Error("copy failed");
-							} finally {
-								input.remove();
-							}
-						}
-						this.message = i18next.t("server_url_copied");
-					} catch (error) {
-						this.message = i18next.t("server_copy_failed");
-					}
-				},
 				formatBytes(value, rate = false) {
 					if (!Number.isFinite(value)) return "—";
 					const units = ["B", "KiB", "MiB", "GiB", "TiB"];
@@ -348,4 +342,18 @@ templ ServerPanel() {
 			};
 		}
 	</script>
+}
+
+// ReadingURLCopy 在阅读地址右侧提供带可访问名称的复制按钮。
+templ ReadingURLCopy(expr string) {
+	<button type="button" class="inline-grid shrink-0 size-8 place-items-center align-middle rounded cursor-pointer hover:bg-slate-400/20" :aria-label={ getTranslations("server_copy_url") } :title={ getTranslations("server_copy_url") } @click={ "copyWithToast(" + expr + ")" }>
+		@CopyIcon()
+	</button>
+}
+
+// CopyIcon 供密钥和阅读地址共用。
+templ CopyIcon() {
+	<svg class="size-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+		<rect x="8" y="8" width="13" height="13" rx="2"></rect><path d="M15 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v9a1 1 0 0 0 1 1h1"></path>
+	</svg>
 }

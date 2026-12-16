@@ -163,3 +163,4 @@ package.json.md5
 
 # Local temporary plans.
 TEMP_*.md
+*.tailcat.key

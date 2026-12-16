@@ -26,6 +26,7 @@ import (
 	"github.com/yumenaka/comigo/templ/pages/shelf"
 	"github.com/yumenaka/comigo/templ/pages/upload_page"
 	"github.com/yumenaka/comigo/tools/sse_hub"
+	"github.com/yumenaka/comigo/tools/tailcat_plugin"
 )
 
 // BindURLs 为前端绑定 API 路由
@@ -167,6 +168,7 @@ func bindServerAPI(group *echo.Group) {
 	group.GET("/stores/:id", data_api.GetStore)
 	// 文件上传
 	group.POST("/upload", upload_api.UploadFile)
+	tailcat_plugin.Register(control)
 	// 获取 tailscale 状态
 	control.GET("/tailscale-status", data_api.GetTailscaleStatus)
 	control.GET("/tailscale-status-sse", data_api.GetTailscaleStatusSSE)

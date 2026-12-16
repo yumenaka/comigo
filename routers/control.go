@@ -11,6 +11,7 @@ import (
 	"github.com/yumenaka/comigo/routers/config_api"
 	"github.com/yumenaka/comigo/tools/logger"
 	"github.com/yumenaka/comigo/tools/service"
+	"github.com/yumenaka/comigo/tools/tailcat_plugin"
 )
 
 var restarting atomic.Bool
@@ -52,6 +53,9 @@ func updateConfigHandler(c echo.Context) error {
 		return nil
 	}
 	action := service.BuildConfigChangeAction(old, config.GetCfg())
+	if action.ApplyTailcat && !action.ReStartWebServer {
+		ApplyTailcat()
+	}
 	if action.ReStartWebServer {
 		restart = true
 		go restartService(&old)
@@ -103,3 +107,6 @@ func SetLANSharing(enabled bool) error {
 	}
 	return restartService(&old)
 }
+
+// ApplyTailcat 独立更新隧道，保留运行中的 Tailscale 会话。
+func ApplyTailcat() { tailcat_plugin.Apply(engine) }

@@ -4,7 +4,6 @@ import (
 	"net"
 	"net/http"
 	"sort"
-	"strconv"
 
 	"github.com/labstack/echo/v4"
 	"github.com/yumenaka/comigo/config"
@@ -33,20 +32,7 @@ func GetServerInfoHandler(c echo.Context) error {
 			serverStatus.TailscaleAuthURL = tailscaleStatus.AuthURL
 		}
 		// 设置 Tailscale 访问 URL
-		if tailscaleStatus.FQDN != "" {
-			proto := "http://"
-			if config.GetCfg().TailscalePort == 443 {
-				proto = "https://"
-			}
-			if config.GetCfg().FunnelTunnel && (config.GetCfg().TailscalePort == 8443 || config.GetCfg().TailscalePort == 10000) {
-				proto = "https://"
-			}
-			href := proto + tailscaleStatus.FQDN
-			if config.GetCfg().TailscalePort != 443 && config.GetCfg().TailscalePort != 80 {
-				href += ":" + strconv.Itoa(config.GetCfg().TailscalePort)
-			}
-			serverStatus.TailscaleUrl = href
-		}
+		serverStatus.TailscaleUrl = tailscaleStatus.ReadingURL
 	}
 	connections, users, devices := connectionSnapshot()
 	return c.JSON(http.StatusOK, struct {

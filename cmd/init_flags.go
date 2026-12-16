@@ -139,6 +139,13 @@ func InitFlags() {
 	RootCmd.PersistentFlags().StringVar(&cfg.ZipFileTextEncoding, "zip-encode", "gbk", locale.GetString("zip_encode"))
 	bindConfigFlag("ZipFileTextEncoding", "zip-encode")
 
+	// 设备名称独立于两种远程连接的启停状态。
+	RootCmd.PersistentFlags().StringVar(&cfg.DeviceName, "device-name", "", locale.GetString("device_name"))
+	bindConfigFlag("DeviceName", "device-name")
+
+	// Tailcat 密钥由配置文件或网页保存，避免出现在命令行参数里。
+
+	runtimeViper.SetDefault("TailcatRegion", 304)
 	// 启用Tailscale服务
 	RootCmd.PersistentFlags().BoolVar(&cfg.EnableTailscale, "tailscale", false, locale.GetString("enable_tailscale"))
 	bindConfigFlag("EnableTailscale", "tailscale")
@@ -150,10 +157,6 @@ func InitFlags() {
 	// FunnelLoginCheck Funnel密码保护检查
 	RootCmd.PersistentFlags().BoolVar(&cfg.FunnelLoginCheck, "funnel-password-check", true, locale.GetString("funnel_login_check"))
 	bindConfigFlag("FunnelLoginCheck", "funnel-password-check")
-
-	// Tailscale服务主机名,用于 Tailscale 网络中的标识节点
-	RootCmd.PersistentFlags().StringVar(&cfg.TailscaleHostname, "tailscale-hostname", "comigo", locale.GetString("tailscale_hostname"))
-	bindConfigFlag("TailscaleHostname", "tailscale-hostname")
 
 	// Tailscale服务端口号
 	RootCmd.PersistentFlags().IntVar(&cfg.TailscalePort, "tailscale-port", 443, locale.GetString("tailscale_port"))

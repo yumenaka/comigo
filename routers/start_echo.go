@@ -18,6 +18,7 @@ import (
 	"github.com/yumenaka/comigo/routers/websocket"
 	"github.com/yumenaka/comigo/tools/logger"
 	"github.com/yumenaka/comigo/tools/sse_hub"
+	"github.com/yumenaka/comigo/tools/tailcat_plugin"
 	"github.com/yumenaka/comigo/tools/tailscale_plugin"
 	"golang.org/x/crypto/acme"
 	"golang.org/x/crypto/acme/autocert"
@@ -55,6 +56,7 @@ func StartEcho(e *echo.Echo) error {
 	config.SetPort(listener.Addr().(*net.TCPAddr).Port)
 	// 在 goroutine 中初始化 HTTP 服务器，这样它就不会阻塞关闭处理。
 	go serveHTTPServer(listener, config.Server, serveMode)
+	tailcat_plugin.Apply(e)
 	return nil
 }
 
@@ -147,6 +149,7 @@ func StopWebServer() error {
 	sse_hub.MessageHub.CloseAll()
 	// 主动关闭所有 WebSocket 客户端，阅读页打开时也能快速退出
 	websocket.CloseAll()
+	tailcat_plugin.Apply(nil)
 	// 停止 Tailscale HTTP 服务器（如启用）
 	err := tailscale_plugin.StopTailscale()
 	if err != nil {

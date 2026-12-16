@@ -1,4 +1,4 @@
-//go:build !wails
+//go:build !wails || (!android && !ios)
 
 package tailscale_plugin
 
@@ -7,10 +7,12 @@ import (
 	"net/netip"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/yumenaka/comigo/config"
 	"tailscale.com/tailcfg"
 )
 
@@ -28,6 +30,7 @@ type TailscaleStatus struct {
 	Clients          []TailsClientInfo // 曾与此节点连接的Tailscale客户端信息列表。
 	OS               string            // "macOS" "windows" "linux" “android”，可能为空""（funnel-ingress-node）
 	Online           bool              // 在线状态
+	ReadingURL       string            // 监听就绪后的完整阅读地址
 	FQDN             string            // FQDN（Fully Qualified Domain Name 完全限定域名） = 子域名 + Domain → www.example.co.jp
 	TailscaleIPs     []netip.Addr      // 分配给此节点的 Tailscale IP(s)，第一个是 IPv4地址，第二个是 IPv6 地址
 	Version          string            // 当前Tailscale版本
@@ -86,6 +89,7 @@ func GetTailscaleStatus(ctx context.Context) (*TailscaleStatus, error) {
 	nowStatus.mu.Unlock()
 	lifecycleMu.RLock()
 	client := localClient
+	netReady := netListener != nil
 	lifecycleMu.RUnlock()
 	if client == nil {
 		return status, nil
@@ -108,6 +112,9 @@ func GetTailscaleStatus(ctx context.Context) (*TailscaleStatus, error) {
 		status.OS = st.Self.OS
 		status.FQDN = fullyQualifiedDomainName
 		status.Online = st.Self.Online
+		if status.Online && netReady {
+			status.ReadingURL = readingURL(status.FQDN)
+		}
 		status.FunnelCapability = "false"
 		// 检查是否支持 Funnel 功能
 		if st.Self.CapMap != nil && st.Self.CapMap.Contains(tailcfg.NodeAttrFunnel) {
@@ -116,4 +123,20 @@ func GetTailscaleStatus(ctx context.Context) (*TailscaleStatus, error) {
 		}
 	}
 	return status, nil
+}
+
+// readingURL 使用服务实际分配的域名，统一网页、二维码和终端的访问地址。
+func readingURL(fqdn string) string {
+	if fqdn == "" {
+		return ""
+	}
+	cfg := config.GetCfg()
+	proto := "http://"
+	if cfg.TailscalePort == 443 || cfg.FunnelTunnel {
+		proto = "https://"
+	}
+	if cfg.TailscalePort != 443 && cfg.TailscalePort != 80 {
+		fqdn += ":" + strconv.Itoa(cfg.TailscalePort)
+	}
+	return proto + fqdn + config.PrefixPath("/")
 }

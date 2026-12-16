@@ -40,7 +40,7 @@ func refreshCLIText() {
 		"tailscale":               "enable_tailscale",
 		"tailscale-funnel":        "funnel_tunnel_label",
 		"funnel-password-check":   "funnel_login_check",
-		"tailscale-hostname":      "tailscale_hostname",
+		"device-name":             "device_name",
 		"tailscale-port":          "tailscale_port",
 		"tailscale-authKey":       "tailscale_auth_key",
 		"read-only":               "read_only_mode",

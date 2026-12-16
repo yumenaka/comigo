@@ -4,6 +4,7 @@ import (
 	"github.com/yumenaka/comigo/assets"
 	"github.com/yumenaka/comigo/config"
 	"github.com/yumenaka/comigo/templ/pages/upload_page"
+	"github.com/yumenaka/comigo/tools/tailcat_plugin"
 	"github.com/yumenaka/comigo/tools/tailscale_plugin"
 )
 
@@ -12,11 +13,6 @@ func x_data_debug_mode(debug bool) string {
 		return "{debug_mode: true}"
 	}
 	return "{debug_mode: false}"
-}
-
-// showTailscaleConfigInSettings 控制设置页是否暴露 Tailscale；Wails 构建只有空实现，不能让用户配置不可用功能。
-func showTailscaleConfigInSettings() bool {
-	return !assets.IsWailsBuild()
 }
 
 // showServerLogInSettings 控制实时日志面板；Wails WebView 里 SSE 初始化会直接关闭。
@@ -75,6 +71,7 @@ templ MainArea(tsStatus *tailscale_plugin.TailscaleStatus) {
 					<hr x-show="!collapsed" class="my-1 mx-4 h-2 border-gray-600 border-dashed dark:border-gray-200"/>
 					<!-- 可折叠内容 -->
 					<div x-show="!collapsed" x-transition>
+						@DeviceNameConfig()
 						@StoreConfig("StoreUrls", config.GetCfg().StoreUrls, "StoreUrls_Description", GetStoreBookCounts(), true, false)
 						@NumberConfig("TimeoutLimitForScan", config.GetCfg().TimeoutLimitForScan, "TimeoutLimitForScan_Description", 1, 3600)
 						@NumberConfig("AutoRescanIntervalMinutes", config.GetCfg().AutoRescanIntervalMinutes, "auto_rescan_interval_minutes_desc", 0, 65535)
@@ -131,8 +128,12 @@ templ MainArea(tsStatus *tailscale_plugin.TailscaleStatus) {
 				@ReadingHistoryPanel()
 				<!-- 管理账号密码 -->
 				@UserInfoConfig()
-				if showTailscaleConfigInSettings() {
-					<!-- Tailscale 远程连接 -->
+			</fieldset>
+			if tailcat_plugin.Available {
+				@TailcatConfig()
+			}
+			<fieldset class="contents" disabled?={ config.GetCfg().ReadOnlyMode }>
+				if tailcat_plugin.Available {
 					@TailscaleConfig(tsStatus)
 				}
 				<!-- 网络设置 -->
@@ -271,4 +272,34 @@ templ MainArea(tsStatus *tailscale_plugin.TailscaleStatus) {
 			</fieldset>
 		</div>
 	</div>
+}
+
+// DeviceNameConfig 使用配置更新入口，保存后由服务端同步已启用的网络。
+templ DeviceNameConfig() {
+	<form id="device_name_config" x-data="{ busy: false }" @submit.prevent="busy=true; try { await saveDeviceName($refs.deviceName) } finally { busy=false }" class="flex flex-col gap-2 w-full p-2 m-1">
+		<label for="DeviceName" x-text={ getTranslations("device_name") }></label>
+		<div class="flex items-center gap-2">
+			<input id="DeviceName" x-ref="deviceName" type="text" maxlength="80" value={ config.GetCfg().DeviceName } placeholder={ config.DefaultDeviceName() } class="panel-control min-w-0 flex-1 rounded border border-slate-400 px-3 h-10 text-black" :readonly="busy"/>
+			<button type="submit" :disabled="busy" class="panel-control h-10 px-4 text-sm rounded border border-blue-400 bg-blue-200 text-black hover:bg-indigo-300 cursor-pointer" x-text={ getTranslations("save") }></button>
+		</div>
+		<p class="text-sm font-normal" x-text={ getTranslations("device_name_description") }></p>
+	</form>
+	<script>
+		// 空字符串表示跟随系统主机名。
+		async function saveDeviceName(input) {
+			const DeviceName = input.value.trim();
+			try {
+				const res = await fetch(window.ComiGoPath("/api/configs"), {
+					method: "PATCH",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({ DeviceName }),
+				});
+				if (!res.ok) throw new Error();
+				input.value = DeviceName;
+				showToast(i18next.t("save_success_hint"), "success");
+			} catch {
+				showToast(i18next.t("err_update_config_failed"), "error");
+			}
+		}
+	</script>
 }

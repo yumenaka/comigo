@@ -62,7 +62,7 @@ ComiGo 是漫画/图片阅读器，提供 Web 界面，支持压缩包、图片�
 - Wails 开发启动用 `bun run wails:dev`；Makefile 会按 `go.mod` 中的 Wails3 版本安装并优先使用 `GOBIN/wails3`。
 - Wails 本机构建用 `bun run wails:build`；Wails3 dev 配置在 `wails3.yml`，构建入口在 `Taskfile.yml`。
 - Wails 入口使用 `wails && !js && !bindings` build tag；绑定生成如需恢复，继续避免临时二进制启动 Web 服务、扫描书库或启动 Tailscale。
-- Wails 构建使用 `tools/tailscale_plugin/ts_fake.go` 空实现，当前不支持内置 Tailscale；设置页不要在 Wails 环境暴露远程访问/Tailscale 配置。
+- Wails 桌面版支持 Tailscale 与 Tailcat 独立组网。Wails 移动端使用空实现并隐藏远程访问设置。Tailcat 使用共享密钥发现设备，管理员按上线顺序接管，每端独立身份，按设备持久化本地端口，默认仅回环，显式开启后才允许局域网访问。远程书库复用普通 HTTP 地址。
 - Wails3 页面资源由内嵌 Echo 服务提供；仅原生 WebView 插入 `/wails/runtime.js`，普通浏览器不加载 Wails 运行时。
 - Wails assetserver 转交 Echo 的请求若有 Body 但缺少 Content-Length，须在 `serveWailsAsset` 标记为未知长度（-1）；否则 Echo `Bind` 会按空请求体处理 JSON/表单。
 - 独立 tray 使用 `tools/system_tray/` 的 `fyne.io/systray`，以 `!wails` 标签隔离，不得引入 Wails/GTK/WebKit 依赖；desktop 使用 `tools/wails_systray/` 的 Wails3 托盘与面板，仅在 `wails` 标签下编译。面板仅由 Wails 资产处理器提供，通过 Go 绑定调用本进程，不在公共 Echo 上注册控制接口。

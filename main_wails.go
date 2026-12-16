@@ -46,6 +46,7 @@ func main() {
 		os.Exit(1)
 	}
 	defer cmd.Shutdown()
+	go routers.StartTailscale()
 	// 资源始终走内嵌 Echo，不能被开发服务器环境变量替换。
 	_ = os.Unsetenv("FRONTEND_DEVSERVER_URL")
 	panel := &wails_systray.PanelService{}

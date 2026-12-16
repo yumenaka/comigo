@@ -11,11 +11,19 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/yumenaka/comigo/assets/locale"
 	"github.com/yumenaka/comigo/tools"
 	"github.com/yumenaka/comigo/tools/logger"
 )
+
+// TailcatPeer 按节点公钥保留本地端口，离线时也不分给别的书库。
+type TailcatPeer struct {
+	ID   string
+	Port int
+	LAN  bool
+}
 
 // Config Comigo全局配置
 type Config struct {
@@ -63,16 +71,24 @@ type Config struct {
 	TimeoutLimitForScan       int            `json:"TimeoutLimitForScan" comment:"扫描文件或访问远程书库时，超过几秒钟就放弃，避免卡在特殊文件或远端服务上"`
 	UseCache                  bool           `json:"UseCache" comment:"开启本地图片缓存，可以加快二次读取，但会占用硬盘空间"`
 	Username                  string         `json:"Username" comment:"登录界用的用户名。"`
-	EnableTailscale           bool           `json:"EnableTailscale" comment:"启用Tailscale网络支持"`
-	TailscaleHostname         string         `json:"TailscaleHostname" comment:"Tailscale网络的主机名，默认为comigo"`
-	FunnelTunnel              bool           `json:"FunnelTunnel" comment:"启用Tailscale的Funnel模式，允许通过Tailscale公开comigo服务到公网。"`
-	FunnelLoginCheck          bool           `json:"funnel_enforce_password" comment:"启用Funnel模式时，强制要求使用密码登录comigo服务。"`
-	TailscalePort             int            `json:"TailscalePort" comment:"Tailscale网络的端口，默认为443"`
-	TailscaleAuthKey          string         `json:"TailscaleAuthKey" comment:"Tailscale身份验证密钥。另外，也可以将本地环境变量 TS_AUTHKEY 设置为身份验证密钥"`
-	ZipFileTextEncoding       string         `json:"ZipFileTextEncoding" comment:"非utf-8编码的ZIP文件，尝试用什么编码解析，默认GBK"`
-	Language                  string         `json:"Language" comment:"界面语言设置，可选值：auto（自动检测）、zh（中文）、en（英文）、ja（日文），默认为auto"`
-	RegisterContextMenu       bool           `json:"RegisterContextMenu" comment:"在 Windows 上注册资源管理器文件夹右键菜单：使用Comigo打开"`
-	UnregisterContextMenu     bool           `json:"UnregisterContextMenu" comment:"在 Windows 上卸载资源管理器文件夹右键菜单：使用Comigo打开"`
+	DeviceName                string         `json:"DeviceName" comment:"设备名称，留空使用系统主机名，供 Tailcat 和 Tailscale 共用"`
+	EnableTailcat             bool           `json:"EnableTailcat" comment:"启用 Tailcat 远程连接"`
+	TailcatKey                string         `json:"TailcatKey" comment:"设备组共用的随机密钥"`
+
+	TailcatAdmin    bool          `json:"TailcatAdmin" comment:"允许参与 Tailcat 管理员接管"`
+	TailcatBlocked  []string      `json:"-" comment:"被踢出的 Tailcat 节点公钥"`
+	TailcatPeers    []TailcatPeer `json:"-" comment:"Tailcat 远端设备"`
+	TailcatRegion   int           `json:"TailcatRegion" comment:"本机 DERP 区域编号"`
+	EnableTailscale bool          `json:"EnableTailscale" comment:"启用Tailscale网络支持"`
+
+	FunnelTunnel          bool   `json:"FunnelTunnel" comment:"启用Tailscale的Funnel模式，允许通过Tailscale公开comigo服务到公网。"`
+	FunnelLoginCheck      bool   `json:"funnel_enforce_password" comment:"启用Funnel模式时，强制要求使用密码登录comigo服务。"`
+	TailscalePort         int    `json:"TailscalePort" comment:"Tailscale网络的端口，默认为443"`
+	TailscaleAuthKey      string `json:"TailscaleAuthKey" comment:"Tailscale身份验证密钥。另外，也可以将本地环境变量 TS_AUTHKEY 设置为身份验证密钥"`
+	ZipFileTextEncoding   string `json:"ZipFileTextEncoding" comment:"非utf-8编码的ZIP文件，尝试用什么编码解析，默认GBK"`
+	Language              string `json:"Language" comment:"界面语言设置，可选值：auto（自动检测）、zh（中文）、en（英文）、ja（日文），默认为auto"`
+	RegisterContextMenu   bool   `json:"RegisterContextMenu" comment:"在 Windows 上注册资源管理器文件夹右键菜单：使用Comigo打开"`
+	UnregisterContextMenu bool   `json:"UnregisterContextMenu" comment:"在 Windows 上卸载资源管理器文件夹右键菜单：使用Comigo打开"`
 }
 
 func (c *Config) GetHost() string {
@@ -523,6 +539,12 @@ func (c *Config) UpdateByJSON(jsonString string) error {
 			return fmt.Errorf("set config field %s: %w", key, err)
 		}
 	}
+	if candidate.TailcatKey != c.TailcatKey {
+		candidate.TailcatBlocked = nil
+	}
+	if err := candidate.ValidateTailcat(); err != nil {
+		return err
+	}
 	// 控制接口会立即重启服务，拒绝非法端口，避免写入配置后丢失监听。
 	if candidate.Port < 0 || candidate.Port > 65535 {
 		return fmt.Errorf("Port must be between 0 and 65535")
@@ -601,4 +623,36 @@ func (c *Config) ValidateTLS() error {
 	}
 	_, err := tls.LoadX509KeyPair(c.CertFile, c.KeyFile)
 	return err
+}
+
+// DefaultDeviceName 仅在读取时取系统主机名，避免保存其他设置时固化默认值。
+func DefaultDeviceName() string {
+	if host, err := os.Hostname(); err == nil && strings.TrimSpace(host) != "" {
+		return strings.TrimSpace(host)
+	}
+	return "comigo"
+}
+
+// GetDeviceName 返回 Tailcat 和 Tailscale 共用的实际设备名称。
+func (c *Config) GetDeviceName() string {
+	if name := strings.TrimSpace(c.DeviceName); name != "" {
+		return name
+	}
+	return DefaultDeviceName()
+}
+
+// ValidateTailcat 校验组密钥、本机区域和转发端口。
+func (c *Config) ValidateTailcat() error {
+	if c.EnableTailcat && (utf8.RuneCountInString(strings.TrimSpace(c.TailcatKey)) < 16 ||
+		c.TailcatRegion < 301 || c.TailcatRegion > 304) {
+		return errors.New(locale.GetString("tailcat_invalid"))
+	}
+	used := map[int]bool{}
+	for _, p := range c.TailcatPeers {
+		if p.Port < 1 || p.Port > 65535 || used[p.Port] || p.Port == c.Port {
+			return errors.New(locale.GetString("tailcat_port_error"))
+		}
+		used[p.Port] = true
+	}
+	return nil
 }

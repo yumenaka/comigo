@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"context"
-	"strconv"
 	"sync"
 	"time"
 
@@ -67,19 +66,11 @@ func pollTailscaleQRCode(ctx context.Context) {
 			return
 		}
 		if st.Online {
-			if st.FQDN == "" {
+			if st.ReadingURL == "" {
 				logger.Info(locale.GetString("log_tailscale_not_yet_fqdn"))
 				continue
 			}
-			proto := "http://"
-			if cfg.TailscalePort == 443 || cfg.FunnelTunnel {
-				proto = "https://"
-			}
-			readURL := proto + st.FQDN
-			if cfg.TailscalePort != 80 && cfg.TailscalePort != 443 {
-				readURL += ":" + strconv.Itoa(cfg.TailscalePort)
-			}
-			readURL += config.PrefixPath("/")
+			readURL := st.ReadingURL
 			logger.Info(locale.GetString("tailscale_reading_url") + readURL)
 			tools.PrintQRCode(readURL)
 			return

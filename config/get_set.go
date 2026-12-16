@@ -22,6 +22,8 @@ func CopyCfg() Config {
 	c.EnabledPluginList = slices.Clone(c.EnabledPluginList)
 	c.CustomPlugins = slices.Clone(c.CustomPlugins)
 	c.ExcludePath = slices.Clone(c.ExcludePath)
+	c.TailcatBlocked = slices.Clone(c.TailcatBlocked)
+	c.TailcatPeers = slices.Clone(c.TailcatPeers)
 	c.StoreUrls = slices.Clone(c.StoreUrls)
 	c.SupportFileType = slices.Clone(c.SupportFileType)
 	c.SupportMediaType = slices.Clone(c.SupportMediaType)

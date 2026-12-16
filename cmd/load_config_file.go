@@ -64,7 +64,7 @@ func LoadConfigFile() error {
 	}
 	// 根据配置重新初始化语言设置
 	locale.InitLanguageFromConfig(config.GetCfg().Language)
-	return nil
+	return config.GetCfg().ValidateTailcat()
 }
 
 // temporaryReaderMode 判断是否为纯文件参数临时阅读模式。

@@ -1,0 +1,278 @@
+package settings
+
+import (
+	"github.com/yumenaka/comigo/config"
+	"github.com/yumenaka/comigo/templ/common/svg"
+	"strconv"
+)
+
+// TailcatConfig 只提交新输入的密钥，已有密钥不回填到页面。
+templ TailcatConfig() {
+	<section id="tailcat_config_wrapper" x-data="tailcatSettings()" class="panel-surface flex flex-col w-full pl-2 pr-4 py-2 mx-2 my-1 font-semibold border rounded shadow-md hover:shadow-2xl bg-base-100 text-base-content border-slate-400">
+		@RemoteHeading("remote_tailcat")
+		<div x-show="!collapsed" x-cloak class="flex flex-col gap-3 p-2">
+			<fieldset class="contents" disabled?={ config.GetCfg().ReadOnlyMode }>
+				<form @submit.prevent="save()" class="flex flex-col gap-3">
+					<label class="flex gap-3 items-center">
+						<input type="checkbox" x-ref="enabled" checked?={ config.GetCfg().EnableTailcat } @change="enabled=$el.checked"/>
+						<span x-text={ getTranslations("enable_tailcat") }></span>
+					</label>
+					<div x-show="enabled" class="flex flex-col gap-3">
+						<p class="text-sm font-normal" x-text={ getTranslations("tailcat_hint") }></p>
+						<div class="flex flex-col gap-1">
+							<label for="tailcat-key" x-text={ getTranslations("tailcat_key") }></label>
+							<div class="flex flex-wrap gap-2">
+								<div class="relative grow min-w-0 basis-52">
+									<input
+										id="tailcat-key"
+										type="password"
+										:type="visible ? 'text' : 'password'"
+										x-ref="key"
+										autocomplete="new-password"
+										spellcheck="false"
+										:disabled="!enabled"
+										minlength="16"
+										required?={ config.GetCfg().TailcatKey=="" }
+										@input="savedVisible=false"
+										class="panel-control w-full rounded border border-slate-400 pl-3 pr-21 h-11 text-black"
+										if config.GetCfg().TailcatKey!="" {
+											placeholder="••••••••••••••••"
+										}
+									/>
+									<div class="absolute inset-y-0 right-1 flex items-center">
+										<button type="button" class="grid place-items-center size-9 rounded cursor-pointer hover:bg-slate-400/20" :aria-label="i18next.t(visible?'tailcat_hide':'tailcat_show')" :title="i18next.t(visible?'tailcat_hide':'tailcat_show')" @click="keyAction(false)" :disabled="reading">
+											<svg class="size-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+												<path d="M2 12Q12 -4 22 12Q12 28 2 12Z"></path><circle cx="12" cy="12" r="3"></circle><path x-show="visible" d="M3 3L21 21"></path>
+											</svg>
+										</button>
+										<button type="button" class="grid place-items-center size-9 rounded cursor-pointer hover:bg-slate-400/20" :aria-label="i18next.t('tailcat_copy_key')" :title="i18next.t('tailcat_copy_key')" @click="keyAction(true)" :disabled="reading">
+											@CopyIcon()
+										</button>
+									</div>
+								</div>
+								<button type="button" class="panel-control h-11 px-4 text-sm rounded border border-blue-400 bg-blue-200 text-black hover:bg-indigo-300 cursor-pointer shadow-sm" :disabled="reading" @click="generate()" x-text="i18next.t('tailcat_generate')"></button>
+							</div>
+						</div>
+						<label class="flex gap-2 items-center">
+							<input type="checkbox" x-ref="admin" checked?={ config.GetCfg().TailcatAdmin }/>
+							<span x-text={ getTranslations("tailcat_admin") }></span>
+						</label>
+						<div class="flex flex-wrap gap-4">
+							<label>
+								<span x-text={ getTranslations("tailcat_region") }></span>
+								<select x-ref="region" class="panel-control rounded px-2 py-1 text-black">
+									for i, city := range []string{"Tokyo","Frankfurt","San Francisco","New York"} {
+										<option value={ strconv.Itoa(304 - i) } selected?={ config.GetCfg().TailcatRegion==304-i }>{ city }</option>
+									}
+								</select>
+							</label>
+						</div>
+					</div>
+					<button type="submit" :disabled="busy || reading" class="panel-control self-center px-4 h-10 border border-black text-black rounded bg-blue-200 hover:bg-indigo-300" x-text={ getTranslations("tailcat_save") }></button>
+				</form>
+			</fieldset>
+			<span role="status" x-text="message"></span>
+			<div x-show="enabled && info.state !== 'not_connected'" class="flex flex-col gap-3">
+				<div class="flex flex-wrap items-center gap-3">
+					<span x-text="info.name"></span>
+					<span class="text-sm font-normal" x-text="i18next.t(info.state)"></span>
+				</div>
+				<strong x-text="role(info.rank)"></strong>
+				if !config.GetCfg().ReadOnlyMode {
+					<template x-for="id in (info.leader ? info.blocked || [] : [])" :key="id">
+						<button type="button" class="text-left" @click="change({action:'unblock',id})" x-text="i18next.t('tailcat_unblock')+' · '+id.slice(0,12)"></button>
+					</template>
+				}
+				<template x-for="p in info.peers || []" :key="p.ID+p.Port+'-'+p.LAN">
+					<article class="flex flex-col gap-2 rounded border border-slate-400 p-3">
+						<div class="flex items-center gap-2 flex-wrap">
+							<strong x-text="p.Name || ':'+p.Port"></strong>
+							<span class="text-sm" x-text="role(p.Rank)+' · DERP '+p.Region"></span>
+							<span class="inline-flex items-center gap-1">
+								<span :class="p.State==='connected' && 'text-green-600'" x-text="i18next.t(p.State)"></span>
+								if !config.GetCfg().ReadOnlyMode {
+									<button x-cloak x-show="p.State !== 'connected'" type="button" class="grid size-8 place-items-center rounded cursor-pointer hover:bg-slate-400/20 disabled:opacity-50" :title={ getTranslations("tailcat_retry") } :aria-label={ getTranslations("tailcat_retry") } :disabled="busy" @click="change({action:'retry',port:p.Port})">
+										@svg.Refresh()
+									</button>
+								}
+							</span>
+							<span class="text-sm" x-show="p.Path" x-text="(p.Path.startsWith('IPv') ? i18next.t('tailcat_direct')+' ' : '') + p.Path + ' · '+p.Millis+' ms'"></span>
+						</div>
+						<div x-show="p.URL" class="flex items-center gap-1">
+							<a :href="p.URL" target="_blank" rel="noopener noreferrer" class="underline break-all" x-text="p.URL"></a>
+							@ReadingURLCopy("p.URL")
+						</div>
+						<template x-for="url in p.LANURLs || []" :key="url">
+							<div class="flex items-center gap-1 text-sm">
+								<a :href="url" target="_blank" rel="noopener noreferrer" class="underline break-all" x-text="i18next.t('tailcat_lan')+' · '+url"></a>
+								@ReadingURLCopy("url")
+							</div>
+						</template>
+						if !config.GetCfg().ReadOnlyMode {
+							<form class="flex flex-wrap items-center gap-3 text-sm" @submit.prevent="edit(p,$el)">
+								<label>
+									<span x-text="i18next.t('tailcat_port')"></span>
+									<input class="panel-control w-24 px-2 py-1 text-black rounded" type="number" min="1" max="65535" required name="port" x-init="$el.value=p.Port"/>
+								</label>
+								<label><input type="checkbox" name="lan" x-init="$el.checked=p.LAN"/> <span x-text="i18next.t('tailcat_lan')"></span></label>
+								<button type="submit" :disabled="busy || reading" class="px-3 py-1 border rounded" x-text="i18next.t('save')"></button>
+								<button type="button" class="ml-auto text-red-600" x-show="info.leader" @click="if(confirm(i18next.t('tailcat_remove'))) change({action:'kick',id:p.ID})" x-text="i18next.t('tailcat_kick')"></button>
+							</form>
+						}
+					</article>
+				</template>
+			</div>
+		</div>
+	</section>
+	<script>
+		// 状态轮询只更新展示数据，避免覆盖编辑中的端口。
+		function tailcatSettings() {
+			return {
+				collapsed: Alpine.$persist(true).as("settings.tailcatCollapsed"),
+				enabled: false,
+				busy: false,
+				visible: false,
+				savedVisible: false,
+				reading: false,
+				info: { state: "not_connected" },
+				message: "",
+				init() {
+					this.enabled = this.$refs.enabled.checked;
+					this.$watch("collapsed", () => this.hideKey());
+					this.$watch("enabled", () => this.hideKey());
+					this.refresh();
+					this.timer = setInterval(() => {
+						if (this.enabled && !this.collapsed && !this.busy) this.refresh();
+					}, 1000);
+				},
+				destroy() {
+					clearInterval(this.timer);
+				},
+				async refresh() {
+					if (this.refreshing) return;
+					this.refreshing = true;
+					try {
+						const res = await fetch(window.ComiGoPath("/api/tailcat-status"), {
+							cache: "no-store",
+						});
+						if (!res.ok) throw new Error();
+						this.info = await res.json();
+					} catch {
+						this.info = { state: "err_network_error" };
+					} finally {
+						this.refreshing = false;
+					}
+				},
+				role(rank) {
+					if (!rank) return "";
+					return rank === 1 ? i18next.t("tailcat_leader") : i18next.t("tailcat_backup") + " " + (rank - 1);
+				},
+				// 隐藏已保存的密钥时清空明文，保留尚未保存的编辑。
+				hideKey() {
+					this.visible = false;
+					if (this.savedVisible) this.$refs.key.value = "";
+					this.savedVisible = false;
+				},
+				// 优先操作正在编辑的值，复制已保存密钥时不写入输入框。
+				async keyAction(copy) {
+					const key = this.$refs.key;
+					if (this.visible && !copy) return this.hideKey();
+					let value = key.value;
+					if (!value && !key.required) {
+						this.reading = true;
+						try {
+							const res = await fetch(window.ComiGoPath("/api/tailcat/key"), {
+								method: "POST",
+								headers: { "X-Comigo-Reveal": "1" },
+								cache: "no-store",
+							});
+							if (!res.ok) throw new Error();
+							value = await res.text();
+						} catch {
+							showToast(i18next.t("tailcat_key_denied"), "error");
+							return;
+						} finally {
+							this.reading = false;
+						}
+						if (this.collapsed || !this.enabled || key.value) return;
+					}
+					if (copy) {
+						if (!value) return key.focus();
+						await copyWithToast(value, "comigo_xyz_cli_install_copied");
+					} else {
+						this.savedVisible = !key.value && !!value;
+						key.value = value;
+						this.visible = true;
+					}
+				},
+				generate() {
+					this.hideKey();
+					const key = this.$refs.key;
+					key.value = Array.from(crypto.getRandomValues(new Uint8Array(16)), (x) =>
+						x.toString(16).padStart(2, "0"),
+					).join("");
+					key.focus();
+					key.select();
+				},
+				async save() {
+					const payload = {
+						EnableTailcat: this.enabled,
+						TailcatAdmin: this.$refs.admin.checked,
+						TailcatRegion: Number(this.$refs.region.value),
+					};
+					const key = this.$refs.key;
+					if (this.enabled && key.value && !this.savedVisible) payload.TailcatKey = key.value;
+					if (await this.change(payload, true)) {
+						key.value = "";
+						this.hideKey();
+						if (this.enabled) {
+							key.required = false;
+							key.placeholder = "••••••••••••••••";
+						}
+					}
+				},
+				edit(p, form) {
+					const lan = form.elements.lan.checked;
+					if (lan && !p.LAN && !confirm(i18next.t("tailcat_lan_confirm"))) return;
+					this.change({
+						action: "save",
+						port: p.Port,
+						newPort: Number(form.elements.port.value),
+						lan,
+					});
+				},
+				// 配置保存与单设备操作各自独立，不重启其他设备或 Tailscale。
+				async change(payload, settings = false) {
+					if (this.busy) return;
+					this.busy = true;
+					try {
+						const res = await fetch(
+							window.ComiGoPath(settings ? "/api/configs" : "/api/tailcat/peers"),
+							{
+								method: settings ? "PATCH" : "POST",
+								headers: { "Content-Type": "application/json" },
+								body: JSON.stringify(payload),
+							},
+						);
+						if (!res.ok) {
+							const data = await res.json().catch(() => ({}));
+							this.message = i18next.t(
+								settings && res.status === 400
+									? "tailcat_invalid"
+									: data.message || "err_update_config_failed",
+							);
+							return false;
+						}
+						this.message = i18next.t("save_success_hint");
+						await this.refresh();
+						return true;
+					} catch {
+						this.message = i18next.t("err_network_error");
+					} finally {
+						this.busy = false;
+					}
+				},
+			};
+		}
+	</script>
+}

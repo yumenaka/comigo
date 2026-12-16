@@ -24,6 +24,7 @@ func GetConfig(c echo.Context) error {
 	cfg := config.CopyCfg()
 	cfg.Password = ""
 	cfg.TailscaleAuthKey = ""
+	cfg.TailcatKey = ""
 	cfg.DBDSN = ""
 	cfg.StoreUrls = append([]string(nil), cfg.StoreUrls...)
 	for i, url := range cfg.StoreUrls {

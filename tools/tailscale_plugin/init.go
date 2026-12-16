@@ -1,4 +1,4 @@
-//go:build !wails
+//go:build !wails || (!android && !ios)
 
 package tailscale_plugin
 

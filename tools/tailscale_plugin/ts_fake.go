@@ -1,4 +1,4 @@
-//go:build wails
+//go:build wails && (android || ios)
 
 package tailscale_plugin
 
@@ -26,6 +26,7 @@ type TailscaleStatus struct {
 	Clients          []TailsClientInfo
 	OS               string
 	Online           bool
+	ReadingURL       string
 	FQDN             string
 	TailscaleIPs     []netip.Addr
 	Version          string
@@ -41,8 +42,7 @@ type TailscaleConfig struct {
 	AuthKey    string
 }
 
-// RunTailscale 在 Wails 构建中禁用 Tailscale，避免桌面壳引入 tsnet 运行时依赖。
-// ponytail: Wails 需要真实 Tailscale 时，再把 tsnet 依赖适配到桌面打包链路。
+// RunTailscale 在 Wails 移动端禁用内置 Tailscale。
 func RunTailscale(e *echo.Echo, c TailscaleConfig) error {
 	return nil
 }

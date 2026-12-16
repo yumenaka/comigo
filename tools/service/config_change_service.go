@@ -15,6 +15,7 @@ import (
 type ConfigChangeAction struct {
 	ReScanStores     bool `json:"reScanStores"`
 	ReStartWebServer bool `json:"reStartWebServer"`
+	ApplyTailcat     bool `json:"applyTailcat"`
 	StartTailscale   bool `json:"startTailscale"`
 	StopTailscale    bool `json:"stopTailscale"`
 	ReStartTailscale bool `json:"reStartTailscale"`
@@ -44,6 +45,12 @@ func BuildConfigChangeAction(oldConfig config.Config, newConfig *config.Config) 
 		oldConfig.Timeout != newConfig.Timeout ||
 		oldConfig.DisableLAN != newConfig.DisableLAN
 
+	nameChanged := oldConfig.DeviceName != newConfig.DeviceName && oldConfig.GetDeviceName() != newConfig.GetDeviceName()
+	action.ApplyTailcat = oldConfig.EnableTailcat != newConfig.EnableTailcat ||
+		newConfig.EnableTailcat && (oldConfig.TailcatKey != newConfig.TailcatKey ||
+			nameChanged || oldConfig.TailcatAdmin != newConfig.TailcatAdmin ||
+			!slices.Equal(oldConfig.TailcatPeers, newConfig.TailcatPeers) ||
+			oldConfig.TailcatRegion != newConfig.TailcatRegion)
 	action.UpdateAutoRescan = oldConfig.AutoRescanIntervalMinutes != newConfig.AutoRescanIntervalMinutes
 
 	if oldConfig.EnableTailscale != newConfig.EnableTailscale && newConfig.EnableTailscale {
@@ -56,7 +63,7 @@ func BuildConfigChangeAction(oldConfig config.Config, newConfig *config.Config) 
 	if newConfig.EnableTailscale {
 		if oldConfig.TailscaleAuthKey != newConfig.TailscaleAuthKey ||
 			oldConfig.FunnelTunnel != newConfig.FunnelTunnel ||
-			oldConfig.TailscaleHostname != newConfig.TailscaleHostname ||
+			nameChanged ||
 			oldConfig.TailscalePort != newConfig.TailscalePort {
 			action.ReStartTailscale = true
 			action.StartTailscale = false

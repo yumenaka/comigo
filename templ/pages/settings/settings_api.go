@@ -418,12 +418,11 @@ func UpdateTailscaleConfigHandler(c echo.Context) error {
 	}
 	// 解析请求体（JSON格式）
 	var request struct {
-		EnableTailscale   bool   `json:"EnableTailscale"`
-		TailscaleAuthKey  string `json:"TailscaleAuthKey"`
-		TailscaleHostname string `json:"TailscaleHostname"`
-		TailscalePort     int    `json:"TailscalePort"`
-		FunnelTunnel      bool   `json:"FunnelTunnel"`
-		FunnelLoginCheck  bool   `json:"FunnelLoginCheck"`
+		EnableTailscale  bool    `json:"EnableTailscale"`
+		TailscaleAuthKey *string `json:"TailscaleAuthKey"`
+		TailscalePort    int     `json:"TailscalePort"`
+		FunnelTunnel     bool    `json:"FunnelTunnel"`
+		FunnelLoginCheck bool    `json:"FunnelLoginCheck"`
 	}
 	if err := c.Bind(&request); err != nil {
 		return jsonBadRequest(err)
@@ -431,11 +430,8 @@ func UpdateTailscaleConfigHandler(c echo.Context) error {
 
 	// 验证输入
 	if request.EnableTailscale {
-		if request.TailscaleHostname == "" {
-			return echo.NewHTTPError(http.StatusBadRequest, "TailscaleHostname cannot be empty when Tailscale is enabled")
-		}
-		if request.TailscalePort < 0 || request.TailscalePort > 65535 {
-			return echo.NewHTTPError(http.StatusBadRequest, "TailscalePort must be between 0 and 65535")
+		if request.TailscalePort < 1 || request.TailscalePort > 65535 {
+			return echo.NewHTTPError(http.StatusBadRequest, "TailscalePort must be between 1 and 65535")
 		}
 		if request.FunnelTunnel && (request.TailscalePort != 443 && request.TailscalePort != 8443 && request.TailscalePort != 10000) {
 			return echo.NewHTTPError(http.StatusBadRequest, "Port must be 443, 8443, or 10000 when Funnel Mode is enabled")
@@ -449,8 +445,9 @@ func UpdateTailscaleConfigHandler(c echo.Context) error {
 	if err := changeConfigAndApply(func(next *config.Config) error {
 		// 更新Tailscale配置
 		next.EnableTailscale = request.EnableTailscale
-		next.TailscaleAuthKey = request.TailscaleAuthKey
-		next.TailscaleHostname = request.TailscaleHostname
+		if request.TailscaleAuthKey != nil {
+			next.TailscaleAuthKey = *request.TailscaleAuthKey
+		}
 		next.TailscalePort = request.TailscalePort
 		next.FunnelTunnel = request.FunnelTunnel
 		next.FunnelLoginCheck = request.FunnelLoginCheck

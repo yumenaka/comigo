@@ -1,4 +1,4 @@
-//go:build !wails
+//go:build !wails || (!android && !ios)
 
 package tailscale_plugin
 
@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/labstack/echo/v4"
+	"github.com/yumenaka/comigo/config"
 	"tailscale.com/client/local"
 )
 
@@ -178,5 +179,27 @@ func TestStopWhileFunnelAwaitsLogin(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("停止后 Funnel 启动未返回")
+	}
+}
+
+// 验证复制地址使用分配的域名、有效协议和基础路径。
+func TestReadingURL(t *testing.T) {
+	cfg := config.CopyCfg()
+	defer config.ReplaceConfig(cfg)
+	cfg.BasePath = "/reader"
+	for _, tc := range []struct {
+		port   int
+		funnel bool
+		want   string
+	}{
+		{443, false, "https://node.example/reader/"},
+		{8080, false, "http://node.example:8080/reader/"},
+		{8443, true, "https://node.example:8443/reader/"},
+	} {
+		cfg.TailscalePort, cfg.FunnelTunnel = tc.port, tc.funnel
+		config.ReplaceConfig(cfg)
+		if got := readingURL("node.example"); got != tc.want {
+			t.Errorf("got %s, want %s", got, tc.want)
+		}
 	}
 }

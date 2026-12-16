@@ -27,7 +27,7 @@ func StartTailscale() {
 	if tsError := tailscale_plugin.RunTailscale(
 		engine,
 		tailscale_plugin.TailscaleConfig{
-			Hostname:   config.GetCfg().TailscaleHostname,
+			Hostname:   config.GetCfg().GetDeviceName(),
 			Port:       uint16(config.GetCfg().TailscalePort),
 			FunnelMode: config.GetCfg().FunnelTunnel, // Tailscale Funnel 模式，外网可访问，建议设置用户名与密码
 			ConfigDir:  configDir,

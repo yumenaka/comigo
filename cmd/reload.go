@@ -28,6 +28,9 @@ func readReloadConfig(file string) (config.Config, error) {
 	if candidate.Port < 1 || candidate.Port > 65535 {
 		return candidate, fmt.Errorf(locale.GetString("cli_invalid_port"), candidate.Port)
 	}
+	if err := candidate.ValidateTailcat(); err != nil {
+		return candidate, err
+	}
 	if err := candidate.ValidateTLS(); err != nil {
 		return candidate, err
 	}
@@ -89,6 +92,9 @@ func reloadConfig(file string) error {
 			routers.StartTailscale()
 			return errors.Join(err, restoreErr)
 		}
+	}
+	if action.ApplyTailcat && !action.ReStartWebServer {
+		routers.ApplyTailcat()
 	}
 	if action.ReStartWebServer || action.StartTailscale || action.ReStartTailscale {
 		routers.StartTailscale()

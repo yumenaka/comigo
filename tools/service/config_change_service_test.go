@@ -9,7 +9,7 @@ import (
 
 // 验证配置变化只触发对应的服务动作，未改动字段复用原配置。
 func TestBuildConfigChangeAction(t *testing.T) {
-	old := config.Config{Port: 1234, StoreUrls: []string{"/a"}, TailscaleHostname: "comigo", TailscalePort: 443}
+	old := config.Config{Port: 1234, StoreUrls: []string{"/a"}, DeviceName: "comigo", TailscalePort: 443}
 	for _, tc := range []struct {
 		name   string
 		change func(*config.Config)
@@ -47,7 +47,7 @@ func TestBuildConfigChangeActionIgnoresEquivalentBasePath(t *testing.T) {
 
 // 已启用 Tailscale 时，关闭或修改连接参数分别触发停止或重启。
 func TestBuildConfigChangeActionUpdatesTailscale(t *testing.T) {
-	old := config.Config{EnableTailscale: true, TailscaleAuthKey: "old", TailscaleHostname: "comigo", TailscalePort: 443}
+	old := config.Config{EnableTailscale: true, TailscaleAuthKey: "old", DeviceName: "comigo", TailscalePort: 443}
 	for _, tc := range []struct {
 		name   string
 		change func(*config.Config)
@@ -55,7 +55,7 @@ func TestBuildConfigChangeActionUpdatesTailscale(t *testing.T) {
 	}{
 		{"关闭", func(c *config.Config) { c.EnableTailscale = false }, ConfigChangeAction{StopTailscale: true}},
 		{"密钥", func(c *config.Config) { c.TailscaleAuthKey = "new" }, ConfigChangeAction{ReStartTailscale: true}},
-		{"主机名", func(c *config.Config) { c.TailscaleHostname = "reader" }, ConfigChangeAction{ReStartTailscale: true}},
+		{"主机名", func(c *config.Config) { c.DeviceName = "reader" }, ConfigChangeAction{ReStartTailscale: true}},
 		{"端口", func(c *config.Config) { c.TailscalePort = 8443 }, ConfigChangeAction{ReStartTailscale: true}},
 		{"Funnel", func(c *config.Config) { c.FunnelTunnel = true }, ConfigChangeAction{ReStartTailscale: true}},
 	} {
@@ -104,5 +104,30 @@ func TestZIPEncodingChangeRescansLibrary(t *testing.T) {
 	next.ZipFileTextEncoding = "shiftjis"
 	if action := BuildConfigChangeAction(old, &next); !action.ReScanStores || action.ReStartWebServer {
 		t.Fatalf("action=%+v", action)
+	}
+}
+
+// 验证共存时修改一方不会重启另一方。
+func TestIndependentNetworks(t *testing.T) {
+	old := config.Config{EnableTailcat: true, EnableTailscale: true, DeviceName: "A"}
+	next := old
+	next.TailcatRegion = 302
+	if got := BuildConfigChangeAction(old, &next); got != (ConfigChangeAction{ApplyTailcat: true}) {
+		t.Fatal(got)
+	}
+	next = old
+	next.TailscalePort = 443
+	if got := BuildConfigChangeAction(old, &next); got != (ConfigChangeAction{ReStartTailscale: true}) {
+		t.Fatal(got)
+	}
+	// 共用设备名称变化时，两种已开启的网络都要应用新名称。
+	next = old
+	next.DeviceName = "reader"
+	if got := BuildConfigChangeAction(old, &next); got != (ConfigChangeAction{ApplyTailcat: true, ReStartTailscale: true}) {
+		t.Fatal(got)
+	}
+	next.DeviceName = "  A "
+	if got := BuildConfigChangeAction(old, &next); got != (ConfigChangeAction{}) {
+		t.Fatal(got)
 	}
 }
