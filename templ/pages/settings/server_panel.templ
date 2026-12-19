@@ -137,8 +137,7 @@ templ ServerPanel() {
 					document.body.appendChild(input);
 					try {
 						input.select();
-						if (!document.execCommand("copy"))
-							throw new Error("copy failed");
+						if (!document.execCommand("copy")) throw new Error("copy failed");
 					} finally {
 						input.remove();
 					}

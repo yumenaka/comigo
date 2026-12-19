@@ -5,6 +5,7 @@ import (
 	"github.com/yumenaka/comigo/config"
 	"github.com/yumenaka/comigo/model"
 	"github.com/yumenaka/comigo/templ/common/svg"
+	"net/url"
 )
 
 templ Drawer(c echo.Context, book *model.Book, beforeHistorySlot templ.Component, slot templ.Component, showReturnIcon bool, returnUrl string) {
@@ -98,6 +99,9 @@ templ Drawer(c echo.Context, book *model.Book, beforeHistorySlot templ.Component
 			</div>
 			@ReadModeSelect()
 			@ReadModeSwitchButton()
+			if book != nil && book.Type == model.TypeEpub && c.QueryParam("static") == "" {
+				@EPUBReaderButton(book)
+			}
 			<!-- 阅读历史之前的页面专属控件，例如 scroll 页面的卷轴加载策略。 -->
 			if beforeHistorySlot != nil {
 				@beforeHistorySlot
@@ -148,21 +152,7 @@ templ Drawer(c echo.Context, book *model.Book, beforeHistorySlot templ.Component
 				@change="$store.global.setTheme($event.target.value);console.log($store.global.theme);"
 				class="panel-control w-full h-10 py-0 mt-auto mb-2 font-semibold border-2 border-gray-500 dark:border-gray-200 rounded bg-base-100 text-accent-content focus:outline-none"
 			>
-				<option value="random" x-text="i18next.t('theme_option_random')">Random theme</option>
-				<option value="retro" x-text="i18next.t('theme_option_retro')">Retro</option>
-				<option value="custom" x-text="i18next.t('theme_option_custom')">Custom</option>
-				<option value="light" x-text="i18next.t('theme_option_light')">Light</option>
-				<option value="dark" x-text="i18next.t('theme_option_dark')">Dark</option>
-				<option value="dracula" x-text="i18next.t('theme_option_dracula')">Dracula</option>
-				<option value="cupcake" x-text="i18next.t('theme_option_cupcake')">Cupcake</option>
-				<option value="cyberpunk" x-text="i18next.t('theme_option_cyberpunk')">Cyberpunk</option>
-				<option value="valentine" x-text="i18next.t('theme_option_valentine')">Valentine</option>
-				<option value="cmyk" x-text="i18next.t('theme_option_cmyk')">CMYK</option>
-				<option value="red-white-game" x-text="i18next.t('theme_option_red_white_game')">Red-White Game</option>
-				<option value="halloween" x-text="i18next.t('theme_option_halloween')">Halloween</option>
-				<option value="coffee" x-text="i18next.t('theme_option_coffee')">Coffee</option>
-				<option value="winter" x-text="i18next.t('theme_option_winter')">Winter</option>
-				<option value="nord" x-text="i18next.t('theme_option_nord')">Nord</option>
+				@ThemeOptions()
 			</select>
 			<!-- 选择背景花纹的select -->
 			<select
@@ -193,4 +183,42 @@ templ Drawer(c echo.Context, book *model.Book, beforeHistorySlot templ.Component
 			</select>
 		</div>
 	</div>
+}
+
+// EPUBReaderButton 只在用户选择排版阅读时进入独立页面，保留远程书库标识。
+templ EPUBReaderButton(book *model.Book) {
+	{{ target := config.PrefixPath("/epub/" + book.BookID) }}
+	if book.RemoteStoreKey != "" {
+		{{ target += "?remote_store=" + url.QueryEscape(book.RemoteStoreKey) }}
+	}
+	<a href={ templ.SafeURL(target) } class="panel-control w-full my-2 px-2 py-2 text-sm text-center border rounded text-black font-semibold bg-blue-200 hover:bg-indigo-300" x-text="i18next.t('epub_reader')">EPUB 阅读</a>
+}
+
+// TextEPUB 为没有图片的 EPUB 显示手动入口，避免加载空的翻页或卷轴页面。
+templ TextEPUB(book *model.Book) {
+	<main class="flex flex-col items-center justify-center min-h-screen">
+		<h1>{ book.Title }</h1>
+		<p x-text="i18next.t('reader_no_images_found')">压缩包中没有找到可阅读图片</p>
+		<div class="flex w-64">@EPUBReaderButton(book)</div>
+		<a href={ templ.SafeURL(config.PrefixPath("/")) } x-text="i18next.t('epub_shelf')">书架</a>
+	</main>
+}
+
+// ThemeOptions 让漫画和 EPUB 阅读器共用全站主题列表。
+templ ThemeOptions() {
+	<option value="random" x-text="i18next.t('theme_option_random')">Random theme</option>
+	<option value="retro" x-text="i18next.t('theme_option_retro')">Retro</option>
+	<option value="custom" x-text="i18next.t('theme_option_custom')">Custom</option>
+	<option value="light" x-text="i18next.t('theme_option_light')">Light</option>
+	<option value="dark" x-text="i18next.t('theme_option_dark')">Dark</option>
+	<option value="dracula" x-text="i18next.t('theme_option_dracula')">Dracula</option>
+	<option value="cupcake" x-text="i18next.t('theme_option_cupcake')">Cupcake</option>
+	<option value="cyberpunk" x-text="i18next.t('theme_option_cyberpunk')">Cyberpunk</option>
+	<option value="valentine" x-text="i18next.t('theme_option_valentine')">Valentine</option>
+	<option value="cmyk" x-text="i18next.t('theme_option_cmyk')">CMYK</option>
+	<option value="red-white-game" x-text="i18next.t('theme_option_red_white_game')">Red-White Game</option>
+	<option value="halloween" x-text="i18next.t('theme_option_halloween')">Halloween</option>
+	<option value="coffee" x-text="i18next.t('theme_option_coffee')">Coffee</option>
+	<option value="winter" x-text="i18next.t('theme_option_winter')">Winter</option>
+	<option value="nord" x-text="i18next.t('theme_option_nord')">Nord</option>
 }

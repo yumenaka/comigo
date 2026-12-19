@@ -155,3 +155,13 @@ func TestBookCardCoverLoading(t *testing.T) {
 		}
 	}
 }
+
+// EPUB 与 ZIP 共用阅读模式、续读页码和远程书库参数。
+func TestEPUBUsesComicReadURL(t *testing.T) {
+	book := model.BookInfo{BookID: "comic", RemoteStoreKey: "remote", Type: model.TypeZip}
+	want := generateReadURL(book, 3)
+	book.Type = model.TypeEpub
+	if got := generateReadURL(book, 3); got != want {
+		t.Fatalf("EPUB 阅读链接 %s，期望 %s", got, want)
+	}
+}

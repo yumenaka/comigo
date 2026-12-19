@@ -220,43 +220,58 @@ templ TailscaleConfig(tsStatus *tailscale_plugin.TailscaleStatus) {
 						x-text={ getTranslations("submit") }
 					>Submit</button>
 					<script>
-                        // 不回填已保存的密钥。留空保留，勾选删除才清空。
-                        async function saveTailscale(form, state) {
-                            const fields = form.elements;
-                            const payload = {
-                                EnableTailscale: fields.EnableTailscale.checked,
-                                TailscalePort: Number(fields.TailscalePort.value),
-                                FunnelTunnel: fields.FunnelTunnel.checked,
-                                FunnelLoginCheck: fields.FunnelLoginCheck.checked,
-                            };
-                            if (payload.FunnelTunnel && payload.FunnelLoginCheck && !document.getElementById("logout_button")) {
-                                showMessage({message:i18next.t("funnel_login_check_enabled_but_no_password"), buttons:"confirm"});
-                                return;
-                            }
-                            const key = fields.TailscaleAuthKey;
-                            if (key.value || fields.clearKey.checked) payload.TailscaleAuthKey = key.value;
-                            try {
-                                const res = await fetch(window.ComiGoPath("/api/configs/tailscale"), {
-                                    method: "PATCH",
-                                    headers: {"Content-Type": "application/json"},
-                                    body: JSON.stringify(payload),
-                                });
-                                if (!res.ok) throw new Error(res.status);
-                                if ("TailscaleAuthKey" in payload) {
-                                    state.hasKey = !!key.value;
-                                    key.value = "";
-                                    fields.clearKey.checked = false;
-                                }
-                                showMessage({
-                                    message: i18next.t("tailscale_settings_submitted_check_status"),
-                                    buttons: "confirm",
-                                    onConfirm: () => StartTailscaleStatusSSE(true),
-                                });
-                            } catch {
-                                showToast(i18next.t("err_update_config_failed"), "error");
-                            }
-                        }
-                    </script>
+						// 不回填已保存的密钥。留空保留，勾选删除才清空。
+						async function saveTailscale(form, state) {
+							const fields = form.elements;
+							const payload = {
+								EnableTailscale: fields.EnableTailscale.checked,
+								TailscalePort: Number(fields.TailscalePort.value),
+								FunnelTunnel: fields.FunnelTunnel.checked,
+								FunnelLoginCheck: fields.FunnelLoginCheck.checked,
+							};
+							if (
+								payload.FunnelTunnel &&
+								payload.FunnelLoginCheck &&
+								!document.getElementById("logout_button")
+							) {
+								showMessage({
+									message: i18next.t(
+										"funnel_login_check_enabled_but_no_password",
+									),
+									buttons: "confirm",
+								});
+								return;
+							}
+							const key = fields.TailscaleAuthKey;
+							if (key.value || fields.clearKey.checked)
+								payload.TailscaleAuthKey = key.value;
+							try {
+								const res = await fetch(
+									window.ComiGoPath("/api/configs/tailscale"),
+									{
+										method: "PATCH",
+										headers: { "Content-Type": "application/json" },
+										body: JSON.stringify(payload),
+									},
+								);
+								if (!res.ok) throw new Error(res.status);
+								if ("TailscaleAuthKey" in payload) {
+									state.hasKey = !!key.value;
+									key.value = "";
+									fields.clearKey.checked = false;
+								}
+								showMessage({
+									message: i18next.t(
+										"tailscale_settings_submitted_check_status",
+									),
+									buttons: "confirm",
+									onConfirm: () => StartTailscaleStatusSSE(true),
+								});
+							} catch {
+								showToast(i18next.t("err_update_config_failed"), "error");
+							}
+						}
+					</script>
 				</div>
 			</form>
 		</div>

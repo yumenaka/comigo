@@ -165,7 +165,9 @@ templ TailcatConfig() {
 				},
 				role(rank) {
 					if (!rank) return "";
-					return rank === 1 ? i18next.t("tailcat_leader") : i18next.t("tailcat_backup") + " " + (rank - 1);
+					return rank === 1
+						? i18next.t("tailcat_leader")
+						: i18next.t("tailcat_backup") + " " + (rank - 1);
 				},
 				// 隐藏已保存的密钥时清空明文，保留尚未保存的编辑。
 				hideKey() {
@@ -208,8 +210,9 @@ templ TailcatConfig() {
 				generate() {
 					this.hideKey();
 					const key = this.$refs.key;
-					key.value = Array.from(crypto.getRandomValues(new Uint8Array(16)), (x) =>
-						x.toString(16).padStart(2, "0"),
+					key.value = Array.from(
+						crypto.getRandomValues(new Uint8Array(16)),
+						(x) => x.toString(16).padStart(2, "0"),
 					).join("");
 					key.focus();
 					key.select();
@@ -221,7 +224,8 @@ templ TailcatConfig() {
 						TailcatRegion: Number(this.$refs.region.value),
 					};
 					const key = this.$refs.key;
-					if (this.enabled && key.value && !this.savedVisible) payload.TailcatKey = key.value;
+					if (this.enabled && key.value && !this.savedVisible)
+						payload.TailcatKey = key.value;
 					if (await this.change(payload, true)) {
 						key.value = "";
 						this.hideKey();
@@ -233,7 +237,8 @@ templ TailcatConfig() {
 				},
 				edit(p, form) {
 					const lan = form.elements.lan.checked;
-					if (lan && !p.LAN && !confirm(i18next.t("tailcat_lan_confirm"))) return;
+					if (lan && !p.LAN && !confirm(i18next.t("tailcat_lan_confirm")))
+						return;
 					this.change({
 						action: "save",
 						port: p.Port,
@@ -247,7 +252,9 @@ templ TailcatConfig() {
 					this.busy = true;
 					try {
 						const res = await fetch(
-							window.ComiGoPath(settings ? "/api/configs" : "/api/tailcat/peers"),
+							window.ComiGoPath(
+								settings ? "/api/configs" : "/api/tailcat/peers",
+							),
 							{
 								method: settings ? "PATCH" : "POST",
 								headers: { "Content-Type": "application/json" },

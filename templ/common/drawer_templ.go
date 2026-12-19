@@ -14,6 +14,7 @@ import (
 	"github.com/yumenaka/comigo/config"
 	"github.com/yumenaka/comigo/model"
 	"github.com/yumenaka/comigo/templ/common/svg"
+	"net/url"
 )
 
 func Drawer(c echo.Context, book *model.Book, beforeHistorySlot templ.Component, slot templ.Component, showReturnIcon bool, returnUrl string) templ.Component {
@@ -45,7 +46,7 @@ func Drawer(c echo.Context, book *model.Book, beforeHistorySlot templ.Component,
 			var templ_7745c5c3_Var2 string
 			templ_7745c5c3_Var2, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.SafeURL(config.PrefixPath(returnUrl))).ResolveURL(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `templ/common/drawer.templ`, Line: 24, Col: 99}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `templ/common/drawer.templ`, Line: 25, Col: 99}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var2)
 			if templ_7745c5c3_Err != nil {
@@ -92,6 +93,12 @@ func Drawer(c echo.Context, book *model.Book, beforeHistorySlot templ.Component,
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
+		if book != nil && book.Type == model.TypeEpub && c.QueryParam("static") == "" {
+			templ_7745c5c3_Err = EPUBReaderButton(book).Render(ctx, templ_7745c5c3_Buffer)
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+		}
 		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 9, "<!-- 阅读历史之前的页面专属控件，例如 scroll 页面的卷轴加载策略。 -->")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
@@ -127,13 +134,150 @@ func Drawer(c echo.Context, book *model.Book, beforeHistorySlot templ.Component,
 		var templ_7745c5c3_Var3 string
 		templ_7745c5c3_Var3, templ_7745c5c3_Err = templruntime.NewAttributeExpression(config.GetQrcodeURL()).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `templ/common/drawer.templ`, Line: 118, Col: 44}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `templ/common/drawer.templ`, Line: 122, Col: 44}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var3)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 13, "\" @comigo-drawer-shown.window=\"if ($event.target.id === 'drawer-right' && $el.offsetParent !== null) $store.global.refreshQRCode($el.dataset.qrcodeBase)\"><button type=\"button\" data-modal-target=\"qrcode-modal\" data-modal-toggle=\"qrcode-modal\" :aria-label=\"i18next.t('qrcode')\"><img id=\"QrcodeImage\" draggable=\"false\" :src=\"$store.global.qrcodeImageSrc\" alt=\"\" class=\"w-32 h-32 rounded border-2 border-gray-500 dark:border-gray-200\"></button></div><!-- 手册入口保留当前页面，供手册返回按钮使用。 --><a href=\"/manual/\" :href=\"'/manual/?from=' + encodeURIComponent(location.pathname + location.search + location.hash)\" x-text=\"i18next.t('user_manual')\" class=\"panel-control mb-2 text-sm text-center inline-flex items-center px-2.5 py-2 border rounded text-black font-semibold focus:outline-none focus:ring bg-blue-200 transition delay-150 duration-300 ease-in-out hover:bg-indigo-300\">用户手册</a><!-- 清除localStorage保存的本地设置--><button type=\"button\" id=\"reset_local_settings_button\" x-data=\"{ buttonText: i18next.t('reset_local_settings') }\" x-text=\"buttonText\" @click=\"if(window.confirm(i18next.t('confirm_reset_settings'))) { localStorage.clear(); location.reload(); }\" class=\"panel-control mb-2 text-sm text-center inline-flex items-center px-2.5 py-2 border rounded text-black font-semibold focus:outline-none focus:ring bg-blue-200 transition delay-150 duration-300 ease-in-out hover:bg-indigo-300\">重置本地设置</button><!-- 选择主题的select --><select name=\"theme\" aria-label=\"theme\" x-model=\"$store.global.theme\" @change=\"$store.global.setTheme($event.target.value);console.log($store.global.theme);\" class=\"panel-control w-full h-10 py-0 mt-auto mb-2 font-semibold border-2 border-gray-500 dark:border-gray-200 rounded bg-base-100 text-accent-content focus:outline-none\"><option value=\"random\" x-text=\"i18next.t('theme_option_random')\">Random theme</option> <option value=\"retro\" x-text=\"i18next.t('theme_option_retro')\">Retro</option> <option value=\"custom\" x-text=\"i18next.t('theme_option_custom')\">Custom</option> <option value=\"light\" x-text=\"i18next.t('theme_option_light')\">Light</option> <option value=\"dark\" x-text=\"i18next.t('theme_option_dark')\">Dark</option> <option value=\"dracula\" x-text=\"i18next.t('theme_option_dracula')\">Dracula</option> <option value=\"cupcake\" x-text=\"i18next.t('theme_option_cupcake')\">Cupcake</option> <option value=\"cyberpunk\" x-text=\"i18next.t('theme_option_cyberpunk')\">Cyberpunk</option> <option value=\"valentine\" x-text=\"i18next.t('theme_option_valentine')\">Valentine</option> <option value=\"cmyk\" x-text=\"i18next.t('theme_option_cmyk')\">CMYK</option> <option value=\"red-white-game\" x-text=\"i18next.t('theme_option_red_white_game')\">Red-White Game</option> <option value=\"halloween\" x-text=\"i18next.t('theme_option_halloween')\">Halloween</option> <option value=\"coffee\" x-text=\"i18next.t('theme_option_coffee')\">Coffee</option> <option value=\"winter\" x-text=\"i18next.t('theme_option_winter')\">Winter</option> <option value=\"nord\" x-text=\"i18next.t('theme_option_nord')\">Nord</option></select><!-- 选择背景花纹的select --><select x-show=\"$store.global.canSelectBgPattern()\" name=\"background_pattern\" aria-label=\"background pattern\" x-transition x-model=\"$store.global.bgPattern\" @change=\"$store.global.bgPattern = $event.target.value;console.log($store.global.bgPattern);\" class=\"panel-control w-full h-10 py-0 mt-auto mb-2 font-semibold border-2 border-gray-500 dark:border-gray-200 rounded bg-base-100 text-accent-content focus:outline-none\"><option value=\"none\" x-text=\"i18next.t('no_pattern')\">无花纹</option> <option value=\"grid-line\" x-text=\"i18next.t('grid_line')\">网格线</option> <option value=\"grid-point\" x-text=\"i18next.t('grid_point')\">网格点</option> <option value=\"grid-mosaic\" x-text=\"i18next.t('mosaic')\">马赛克</option></select><!-- 自动探测可能返回地区变体，选择框统一映射到现有三个选项。 --><select name=\"language\" aria-label=\"language\" :value=\"{ en: 'en-US', zh: 'zh-CN', ja: 'ja' }[(i18next.resolvedLanguage || i18next.language).split('-')[0]]\" @change=\"i18next.changeLanguage($event.target.value).then(() => location.reload())\" class=\"panel-control w-full h-10 py-0 mt-auto mb-2 font-semibold border-2 border-gray-500 dark:border-gray-200 rounded bg-base-100 text-accent-content focus:outline-none\"><option value=\"en-US\">English</option> <option value=\"zh-CN\">中文</option> <option value=\"ja\">日本語</option></select></div></div>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 13, "\" @comigo-drawer-shown.window=\"if ($event.target.id === 'drawer-right' && $el.offsetParent !== null) $store.global.refreshQRCode($el.dataset.qrcodeBase)\"><button type=\"button\" data-modal-target=\"qrcode-modal\" data-modal-toggle=\"qrcode-modal\" :aria-label=\"i18next.t('qrcode')\"><img id=\"QrcodeImage\" draggable=\"false\" :src=\"$store.global.qrcodeImageSrc\" alt=\"\" class=\"w-32 h-32 rounded border-2 border-gray-500 dark:border-gray-200\"></button></div><!-- 手册入口保留当前页面，供手册返回按钮使用。 --><a href=\"/manual/\" :href=\"'/manual/?from=' + encodeURIComponent(location.pathname + location.search + location.hash)\" x-text=\"i18next.t('user_manual')\" class=\"panel-control mb-2 text-sm text-center inline-flex items-center px-2.5 py-2 border rounded text-black font-semibold focus:outline-none focus:ring bg-blue-200 transition delay-150 duration-300 ease-in-out hover:bg-indigo-300\">用户手册</a><!-- 清除localStorage保存的本地设置--><button type=\"button\" id=\"reset_local_settings_button\" x-data=\"{ buttonText: i18next.t('reset_local_settings') }\" x-text=\"buttonText\" @click=\"if(window.confirm(i18next.t('confirm_reset_settings'))) { localStorage.clear(); location.reload(); }\" class=\"panel-control mb-2 text-sm text-center inline-flex items-center px-2.5 py-2 border rounded text-black font-semibold focus:outline-none focus:ring bg-blue-200 transition delay-150 duration-300 ease-in-out hover:bg-indigo-300\">重置本地设置</button><!-- 选择主题的select --><select name=\"theme\" aria-label=\"theme\" x-model=\"$store.global.theme\" @change=\"$store.global.setTheme($event.target.value);console.log($store.global.theme);\" class=\"panel-control w-full h-10 py-0 mt-auto mb-2 font-semibold border-2 border-gray-500 dark:border-gray-200 rounded bg-base-100 text-accent-content focus:outline-none\">")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = ThemeOptions().Render(ctx, templ_7745c5c3_Buffer)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 14, "</select><!-- 选择背景花纹的select --><select x-show=\"$store.global.canSelectBgPattern()\" name=\"background_pattern\" aria-label=\"background pattern\" x-transition x-model=\"$store.global.bgPattern\" @change=\"$store.global.bgPattern = $event.target.value;console.log($store.global.bgPattern);\" class=\"panel-control w-full h-10 py-0 mt-auto mb-2 font-semibold border-2 border-gray-500 dark:border-gray-200 rounded bg-base-100 text-accent-content focus:outline-none\"><option value=\"none\" x-text=\"i18next.t('no_pattern')\">无花纹</option> <option value=\"grid-line\" x-text=\"i18next.t('grid_line')\">网格线</option> <option value=\"grid-point\" x-text=\"i18next.t('grid_point')\">网格点</option> <option value=\"grid-mosaic\" x-text=\"i18next.t('mosaic')\">马赛克</option></select><!-- 自动探测可能返回地区变体，选择框统一映射到现有三个选项。 --><select name=\"language\" aria-label=\"language\" :value=\"{ en: 'en-US', zh: 'zh-CN', ja: 'ja' }[(i18next.resolvedLanguage || i18next.language).split('-')[0]]\" @change=\"i18next.changeLanguage($event.target.value).then(() => location.reload())\" class=\"panel-control w-full h-10 py-0 mt-auto mb-2 font-semibold border-2 border-gray-500 dark:border-gray-200 rounded bg-base-100 text-accent-content focus:outline-none\"><option value=\"en-US\">English</option> <option value=\"zh-CN\">中文</option> <option value=\"ja\">日本語</option></select></div></div>")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		return nil
+	})
+}
+
+// EPUBReaderButton 只在用户选择排版阅读时进入独立页面，保留远程书库标识。
+func EPUBReaderButton(book *model.Book) templ.Component {
+	return templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
+		templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
+		if templ_7745c5c3_CtxErr := ctx.Err(); templ_7745c5c3_CtxErr != nil {
+			return templ_7745c5c3_CtxErr
+		}
+		templ_7745c5c3_Buffer, templ_7745c5c3_IsBuffer := templruntime.GetBuffer(templ_7745c5c3_W)
+		if !templ_7745c5c3_IsBuffer {
+			defer func() {
+				templ_7745c5c3_BufErr := templruntime.ReleaseBuffer(templ_7745c5c3_Buffer)
+				if templ_7745c5c3_Err == nil {
+					templ_7745c5c3_Err = templ_7745c5c3_BufErr
+				}
+			}()
+		}
+		ctx = templ.InitializeContext(ctx)
+		ctx = templ.ClearChildren(ctx)
+		target := config.PrefixPath("/epub/" + book.BookID)
+		if book.RemoteStoreKey != "" {
+			target += "?remote_store=" + url.QueryEscape(book.RemoteStoreKey)
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 15, "<a href=\"")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		var templ_7745c5c3_Var5 string
+		templ_7745c5c3_Var5, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.SafeURL(target)).ResolveURL(ctx)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `templ/common/drawer.templ`, Line: 194, Col: 32}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var5)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 16, "\" class=\"panel-control w-full my-2 px-2 py-2 text-sm text-center border rounded text-black font-semibold bg-blue-200 hover:bg-indigo-300\" x-text=\"i18next.t('epub_reader')\">EPUB 阅读</a>")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		return nil
+	})
+}
+
+// TextEPUB 为没有图片的 EPUB 显示手动入口，避免加载空的翻页或卷轴页面。
+func TextEPUB(book *model.Book) templ.Component {
+	return templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
+		templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
+		if templ_7745c5c3_CtxErr := ctx.Err(); templ_7745c5c3_CtxErr != nil {
+			return templ_7745c5c3_CtxErr
+		}
+		templ_7745c5c3_Buffer, templ_7745c5c3_IsBuffer := templruntime.GetBuffer(templ_7745c5c3_W)
+		if !templ_7745c5c3_IsBuffer {
+			defer func() {
+				templ_7745c5c3_BufErr := templruntime.ReleaseBuffer(templ_7745c5c3_Buffer)
+				if templ_7745c5c3_Err == nil {
+					templ_7745c5c3_Err = templ_7745c5c3_BufErr
+				}
+			}()
+		}
+		ctx = templ.InitializeContext(ctx)
+		ctx = templ.ClearChildren(ctx)
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 17, "<main class=\"flex flex-col items-center justify-center min-h-screen\"><h1>")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		var templ_7745c5c3_Var7 string
+		templ_7745c5c3_Var7, templ_7745c5c3_Err = templ.JoinStringErrs(book.Title)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `templ/common/drawer.templ`, Line: 200, Col: 18}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var7))
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 18, "</h1><p x-text=\"i18next.t('reader_no_images_found')\">压缩包中没有找到可阅读图片</p><div class=\"flex w-64\">")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = EPUBReaderButton(book).Render(ctx, templ_7745c5c3_Buffer)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 19, "</div><a href=\"")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		var templ_7745c5c3_Var8 string
+		templ_7745c5c3_Var8, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.SafeURL(config.PrefixPath("/"))).ResolveURL(ctx)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `templ/common/drawer.templ`, Line: 203, Col: 49}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var8)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 20, "\" x-text=\"i18next.t('epub_shelf')\">书架</a></main>")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		return nil
+	})
+}
+
+// ThemeOptions 让漫画和 EPUB 阅读器共用全站主题列表。
+func ThemeOptions() templ.Component {
+	return templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
+		templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
+		if templ_7745c5c3_CtxErr := ctx.Err(); templ_7745c5c3_CtxErr != nil {
+			return templ_7745c5c3_CtxErr
+		}
+		templ_7745c5c3_Buffer, templ_7745c5c3_IsBuffer := templruntime.GetBuffer(templ_7745c5c3_W)
+		if !templ_7745c5c3_IsBuffer {
+			defer func() {
+				templ_7745c5c3_BufErr := templruntime.ReleaseBuffer(templ_7745c5c3_Buffer)
+				if templ_7745c5c3_Err == nil {
+					templ_7745c5c3_Err = templ_7745c5c3_BufErr
+				}
+			}()
+		}
+		ctx = templ.InitializeContext(ctx)
+		ctx = templ.ClearChildren(ctx)
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 21, "<option value=\"random\" x-text=\"i18next.t('theme_option_random')\">Random theme</option> <option value=\"retro\" x-text=\"i18next.t('theme_option_retro')\">Retro</option> <option value=\"custom\" x-text=\"i18next.t('theme_option_custom')\">Custom</option> <option value=\"light\" x-text=\"i18next.t('theme_option_light')\">Light</option> <option value=\"dark\" x-text=\"i18next.t('theme_option_dark')\">Dark</option> <option value=\"dracula\" x-text=\"i18next.t('theme_option_dracula')\">Dracula</option> <option value=\"cupcake\" x-text=\"i18next.t('theme_option_cupcake')\">Cupcake</option> <option value=\"cyberpunk\" x-text=\"i18next.t('theme_option_cyberpunk')\">Cyberpunk</option> <option value=\"valentine\" x-text=\"i18next.t('theme_option_valentine')\">Valentine</option> <option value=\"cmyk\" x-text=\"i18next.t('theme_option_cmyk')\">CMYK</option> <option value=\"red-white-game\" x-text=\"i18next.t('theme_option_red_white_game')\">Red-White Game</option> <option value=\"halloween\" x-text=\"i18next.t('theme_option_halloween')\">Halloween</option> <option value=\"coffee\" x-text=\"i18next.t('theme_option_coffee')\">Coffee</option> <option value=\"winter\" x-text=\"i18next.t('theme_option_winter')\">Winter</option> <option value=\"nord\" x-text=\"i18next.t('theme_option_nord')\">Nord</option>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

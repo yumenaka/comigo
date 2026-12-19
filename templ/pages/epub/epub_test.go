@@ -10,6 +10,8 @@ import (
 	"github.com/yumenaka/comigo/config"
 	"github.com/yumenaka/comigo/model"
 	"github.com/yumenaka/comigo/store"
+	"github.com/yumenaka/comigo/templ/pages/flip"
+	"github.com/yumenaka/comigo/templ/pages/scroll"
 )
 
 // EPUB 页面复用原文件接口，支持基础路径，且不载入漫画脚本或暴露磁盘路径。
@@ -50,13 +52,37 @@ func TestPageUsesIndependentReader(t *testing.T) {
 	}
 }
 
-// 漫画旧链接跳转时必须保留远程书库身份。
-func TestRedirectPreservesRemoteStore(t *testing.T) {
+// 两种漫画模式都只提供手动入口，纯文字书也不能自动加载 epub.js。
+func TestComicReaderEPUBLink(t *testing.T) {
+	oldStore, oldCfg := model.IStore, config.CopyCfg()
+	t.Cleanup(func() { model.IStore = oldStore; config.ReplaceConfig(oldCfg) })
+	model.IStore = &store.StoreInRam{}
+	if _, err := config.ChangeConfig(false, func(c *config.Config) error { c.BasePath = "/comics"; return nil }); err != nil {
+		t.Fatal(err)
+	}
 	e := echo.New()
-	e.GET("/flip/:id", Redirect)
-	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/flip/book?remote_store=abc&page=2", nil))
-	if rec.Code != http.StatusTemporaryRedirect || rec.Header().Get("Location") != config.PrefixPath("/epub/book?page=2&remote_store=abc") {
-		t.Fatalf("redirect=%d %s", rec.Code, rec.Header().Get("Location"))
+	e.GET("/comics/flip/:id", flip.FlipModeHandler)
+	e.GET("/comics/scroll/:id", scroll.ScrollModeHandler)
+	for _, id := range []string{"comic", "text"} {
+		book := &model.Book{BookInfo: model.BookInfo{BookID: id, Type: model.TypeEpub, Title: id + ".epub", RemoteStoreKey: "a+b"}}
+		if id == "comic" {
+			book.PageInfos = model.PageInfos{{Name: "cover.jpg"}}
+			book.PageCount = 1
+		}
+		if err := model.IStore.StoreBook(book); err != nil {
+			t.Fatal(err)
+		}
+		for _, mode := range []string{"flip", "scroll"} {
+			path := "/comics/" + mode + "/" + id
+			rec := httptest.NewRecorder()
+			e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+			body := rec.Body.String()
+			if rec.Code != http.StatusOK || strings.Contains(body, "epub.min.js") || !strings.Contains(body, `href="/comics/epub/`+id+`?remote_store=a%2Bb"`) {
+				t.Fatalf("%s: 状态码 %d 或 EPUB 入口错误", path, rec.Code)
+			}
+			if strings.Contains(body, "static/js/"+mode+".js") != (id == "comic") {
+				t.Fatalf("%s: 漫画脚本加载错误", path)
+			}
+		}
 	}
 }

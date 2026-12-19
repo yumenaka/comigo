@@ -11,7 +11,6 @@ import (
 	"github.com/yumenaka/comigo/config"
 	"github.com/yumenaka/comigo/model"
 	"github.com/yumenaka/comigo/templ/common"
-	"github.com/yumenaka/comigo/templ/pages/epub"
 	"github.com/yumenaka/comigo/templ/pages/error_page"
 	"github.com/yumenaka/comigo/tools/comigo_remote"
 	"github.com/yumenaka/comigo/tools/logger"
@@ -60,8 +59,9 @@ func ScrollModeHandler(c echo.Context) error {
 	if book == nil {
 		return renderScrollNotFound(c)
 	}
-	if book.Type == model.TypeEpub {
-		return epub.Redirect(c)
+	// 纯文字书没有可供漫画阅读器加载的图片，由用户手动打开排版页。
+	if book.Type == model.TypeEpub && len(book.PageInfos) == 0 {
+		return common.RenderHTML(c, common.Html(c, common.TextEPUB(book), nil))
 	}
 	// HTML 单文件书籍直接返回源文件，避免卷轴模板包裹后破坏原页面结构和脚本。
 	if book.Type == model.TypeHTML {

@@ -1,8 +1,6 @@
 package epub
 
 import (
-	"net/http"
-
 	"github.com/labstack/echo/v4"
 	"github.com/yumenaka/comigo/config"
 	"github.com/yumenaka/comigo/model"
@@ -27,15 +25,7 @@ func PageHandler(c echo.Context) error {
 	return common.RenderHTML(c, common.Html(c, Page(c, source), []string{
 		"static/lib/epub/jszip.min.js",
 		"static/lib/epub/epub.min.js",
+		"static/js/flip_modules/interaction_utils.js",
 		"static/js/epub_reader.js",
 	}))
-}
-
-// Redirect 将既有漫画阅读链接交给 EPUB 专用页面，保留远程书库参数。
-func Redirect(c echo.Context) error {
-	target := config.PrefixPath("/epub/" + c.Param("id"))
-	if query := c.QueryParams().Encode(); query != "" {
-		target += "?" + query
-	}
-	return c.Redirect(http.StatusTemporaryRedirect, target)
 }

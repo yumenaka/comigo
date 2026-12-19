@@ -1,25 +1,46 @@
-/* EPUB 的界面和文字排版独立于漫画阅读布局。 */
-#EpubReader { --epub-paper: #fffdf8; --epub-ink: #252525; width: 100%; height: 100dvh; display: flex; flex-direction: column; background: var(--epub-paper); color: var(--epub-ink); }
-#EpubReader[data-theme="dark"] { --epub-paper: #202329; --epub-ink: #e5e7eb; }
-#EpubReader[data-theme="sepia"] { --epub-paper: #f3e7cf; --epub-ink: #453a2b; }
+/* 阅读区沿用全站主题，纸张配色仅覆盖正文，不改变工具栏和抽屉。 */
+#EpubReader {
+  display: flex; flex-direction: column; width: 100%; height: 100dvh;
+  color: var(--base-content); overflow: hidden;
+}
 #EpubReader [hidden] { display: none !important; }
-.epub-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .65rem; padding: .65rem 1rem; border-bottom: 1px solid #8885; }
-.epub-toolbar h1 { flex: 1; min-width: 6rem; margin: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 1rem; font-weight: 600; }
-.epub-toolbar label { display: flex; align-items: center; gap: .4rem; }
-.epub-toolbar a, .epub-toolbar button, .epub-open, .epub-toolbar select { border: 1px solid #8888; border-radius: .4rem; padding: .45rem .7rem; background: var(--epub-paper); color: var(--epub-ink); cursor: pointer; }
+#EpubReader .panel-surface { background: var(--panel-surface, var(--base-100)); color: var(--panel-surface-content, var(--base-content)); }
+#EpubReader .panel-control {
+  display: block; padding: .5rem .65rem; border: 1px solid var(--base-300); border-radius: .4rem;
+  background: var(--panel-control, var(--base-200)); color: var(--panel-control-content, var(--base-content));
+  cursor: pointer; text-align: center;
+}
+#EpubReader :focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.epub-toolbar { display: flex; align-items: center; gap: .5rem; padding: .25rem .6rem; border-bottom: 1px solid var(--base-300); }
+.epub-toolbar :is(h1,h2,output) { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 1rem; font-weight: 600; }
+.epub-toolbar :is(a,button) { display: grid; place-items: center; min-width: 2.5rem; height: 2.5rem; cursor: pointer; border-radius: .35rem; }
+.epub-toolbar svg { width: 2rem; height: 2rem; fill: currentColor; }
+.epub-toolbar :is(a,button):hover { background: var(--base-200); }
 .epub-toolbar button:disabled { opacity: .4; cursor: default; }
-#EpubReader :focus-visible { outline: 2px solid #3674ba; outline-offset: 2px; }
-.epub-open { position: relative; overflow: hidden; }
-.epub-open:focus-within { outline: 2px solid #3674ba; }
-#EpubFile { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer; }
-#EpubControls { justify-content: flex-start; font-size: .9rem; }
-#EpubTOC { max-width: min(45vw, 30rem); }
-#EpubWelcome { margin: auto; padding: 2rem; text-align: center; line-height: 2; }
-#EpubWelcome h2 { font-size: 1.8rem; font-weight: 600; }
+#EpubWelcome { margin: auto; padding: 2rem; text-align: center; line-height: 1.8; border-radius: .75rem; max-width: min(32rem, 94%); }
+#EpubWelcome h2 { font-size: 1.6rem; font-weight: 600; }
+#EpubWelcome .panel-control { width: 100%; margin: 1rem 0; }
 #EpubWelcome a { text-decoration: underline; }
-#EpubStatus { margin: 0; padding: .25rem 1rem; text-align: center; }
+#EpubStatus { position: fixed; z-index: 20; top: 15%; align-self: center; padding: .6rem 1rem; background: var(--base-100); border-radius: .4rem; }
 #EpubStatus:empty { display: none; }
-#EpubViewport { flex: 1; min-height: 0; width: 100%; overflow: hidden; }
-#EpubNavigation { border-top: 1px solid #8885; border-bottom: 0; padding-bottom: max(.65rem, env(safe-area-inset-bottom)); }
-#EpubPosition { flex: 1; text-align: center; font-size: .85rem; }
-@media (max-width: 600px) { .epub-toolbar { padding: .5rem; gap: .4rem; } #EpubControls label:first-child { width: 100%; } #EpubTOC { max-width: none; min-width: 0; flex: 1; } }
+#EpubViewport { flex: 1; min-height: 0; width: 100%; overflow: hidden; background: var(--base-100); }
+#EpubNavigation { justify-content: space-between; border-top: 1px solid var(--base-300); border-bottom: 0; padding-bottom: max(.25rem, env(safe-area-inset-bottom)); }
+#EpubPosition { text-align: center; font-size: .85rem; font-weight: normal; }
+/* 自动隐藏时工具栏浮在正文上，显隐不触发章节重新分页。 */
+#EpubReader.immersive > .epub-toolbar { position: fixed; inset-inline: 0; z-index: 10; }
+#EpubReader.immersive > header { top: 0; }
+#EpubReader.immersive > footer { bottom: 0; }
+#EpubReader.immersive:not(.tools) > .epub-toolbar:not(:has(:focus-visible)) { opacity: 0; pointer-events: none; }
+#EpubReader #drawer-right {
+  width: min(20rem, 92vw); height: 100dvh; padding: 0 1rem 1rem;
+  border-left: 1px solid var(--base-300); font-size: .9rem; overscroll-behavior: contain;
+}
+#EpubReader aside .epub-toolbar { padding-inline: 0; }
+#EpubClose { font-size: 1.7rem; }
+#EpubReader aside label { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin-block: .65rem; }
+#EpubReader aside select { min-width: 0; width: 57%; text-align: start; appearance: auto; }
+#EpubReader aside #EpubControls label:first-child { display: block; }
+#EpubReader aside :is(#EpubTOC, a, button.panel-control) { width: 100%; margin-top: .5rem; }
+#EpubReader aside input { width: 1.1rem; height: 1.1rem; accent-color: var(--base-content); }
+#EpubControls { border-bottom: 1px solid var(--base-300); padding-bottom: .75rem; }
+#EpubControls p { font-size: .8rem; opacity: .8; }
