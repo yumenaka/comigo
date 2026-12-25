@@ -168,7 +168,7 @@ func (m *appModel) startTerminalReader(item *shelfItem) tea.Cmd {
 	m.readerAutoFlip = false
 	m.readerNextAutoAt = time.Time{}
 	m.readerPendingPage = false
-	m.readerPendingRequestKey = ""
+	m.readerRequestKey = ""
 	if m.readerAutoInterval <= 0 {
 		m.readerAutoInterval = defaultReaderAutoInterval
 	}
@@ -197,7 +197,7 @@ func (m *appModel) exitTerminalReader() tea.Cmd {
 	m.readerAutoFlip = false
 	m.readerNextAutoAt = time.Time{}
 	m.readerPendingPage = false
-	m.readerPendingRequestKey = ""
+	m.readerRequestKey = ""
 	m.readerRequestID++
 	syncCmd := m.syncCoverPreviewCmd()
 	if clearPreviousOverlay {
@@ -263,21 +263,9 @@ func (m *appModel) moveTerminalReaderPage(delta int) bool {
 		m.setActionMsg(locale.GetString("hint_last_page"))
 		return false
 	}
-	if next == m.terminalReader.PageIndex {
-		if m.readerPendingPage {
-			// 回到当前可见页时取消后台请求，继续保留当前画面。
-			m.readerPendingPage = false
-			m.readerPendingRequestKey = ""
-			m.readerRequestID++
-			return true
-		}
-		return false
-	}
-	// 翻页时先只记录目标页，旧图和旧页码继续显示，等新图 ready 后一次性替换。
-	m.readerRequestID++
-	m.readerPendingPage = true
+	// 已显示的页保留到新图就绪，折返时按当前页重新同步。
+	m.readerPendingPage = next != m.terminalReader.PageIndex
 	m.readerPendingPageIndex = next
-	m.readerPendingRequestKey = ""
 	return true
 }
 
@@ -341,35 +329,29 @@ func (m *appModel) syncTerminalReaderPageCmd() tea.Cmd {
 	}
 	if m.readerProtocol == termimg.Unsupported {
 		m.readerPendingPage = false
-		m.readerPendingRequestKey = ""
+		m.readerRequestKey = ""
 		m.terminalReader.ErrText = locale.GetString("tui_cover_disabled")
 		m.terminalReader.Loading = false
 		return nil
 	}
 	targetPage := m.terminalReaderTargetPageIndex()
 	key := terminalReaderCacheKey(m.terminalReader.BookID, targetPage, area.w, area.h, m.readerProtocol)
+	// 首帧和翻页按同一目标去重；切换尺寸命中缓存时也要作废旧请求。
+	if m.readerRequestKey == key {
+		return nil
+	}
+	m.readerRequestID++
 	if cached, ok := m.terminalReaderCache[key]; ok {
 		wasPending := m.readerPendingPage
 		m.readerPendingPage = false
-		m.readerPendingRequestKey = ""
+		m.readerRequestKey = ""
 		m.terminalReader = cached
 		if wasPending && m.readerAutoFlip {
 			m.scheduleNextReaderAutoFlip(time.Now())
 		}
 		return nil
 	}
-	if m.readerPendingPage && m.readerPendingRequestKey == key {
-		return nil
-	}
-	if m.terminalReader.Loading &&
-		m.terminalReader.Width == area.w &&
-		m.terminalReader.Height == area.h &&
-		m.terminalReader.Protocol == m.readerProtocol {
-		return nil
-	}
-
-	m.readerRequestID++
-	requestID := m.readerRequestID
+	m.readerRequestKey = key
 	state := m.terminalReader
 	state.PageIndex = targetPage
 	state.Width = area.w
@@ -380,12 +362,10 @@ func (m *appModel) syncTerminalReaderPageCmd() tea.Cmd {
 	state.Setup = ""
 	state.Lines = nil
 	state.Overlay = ""
-	if m.readerPendingPage {
-		m.readerPendingRequestKey = key
-		return loadTerminalReaderPageCmd(requestID, state, m.readerProtocol)
+	if !m.readerPendingPage {
+		m.terminalReader = state
 	}
-	m.terminalReader = state
-	return loadTerminalReaderPageCmd(requestID, state, m.readerProtocol)
+	return loadTerminalReaderPageCmd(m.readerRequestID, state, m.readerProtocol)
 }
 
 // applyTerminalReaderPageMsg 应用异步渲染结果；只接收最新请求，避免快速翻页时旧页面回写。
@@ -395,7 +375,7 @@ func (m *appModel) applyTerminalReaderPageMsg(msg terminalReaderPageMsg) {
 	}
 	wasPending := m.readerPendingPage
 	m.readerPendingPage = false
-	m.readerPendingRequestKey = ""
+	m.readerRequestKey = ""
 	m.terminalReader = msg.state
 	if msg.state.ErrText == "" && !msg.state.Loading {
 		m.storeTerminalReaderCache(msg.state)
@@ -549,7 +529,13 @@ func (m *appModel) renderTerminalReaderView() string {
 		lines = append(lines, m.renderTerminalReaderFooter(width))
 	}
 	lines = fitStyledLines(lines, width, m.height)
-	return m.renderPendingKittyClearPrefix() + m.renderTerminalReaderSetupPrefix() + strings.Join(lines, "\n") + m.renderTerminalReaderOverlay(area)
+	// Bubble Tea 会合并连续帧。传输序列跟随图片区首行，由逐行差分去重，标题变化不重传。
+	clearPrefix := m.renderPendingKittyClearPrefix()
+	if m.terminalReader.Protocol == termimg.Kitty && area.h > 0 {
+		lines[area.y] = clearPrefix + m.terminalReader.Setup + lines[area.y]
+		return strings.Join(lines, "\n")
+	}
+	return clearPrefix + strings.Join(lines, "\n") + m.renderTerminalReaderOverlay(area)
 }
 
 // renderTerminalReaderImageLines 渲染图片区域文本；overlay 协议只占位，实际图片由 renderTerminalReaderOverlay 输出。
@@ -631,19 +617,7 @@ func formatThreePartStatusLine(left string, center string, right string, width i
 	return clipAndPad(line, width)
 }
 
-// renderTerminalReaderSetupPrefix 输出 Kitty 图片传输控制序列；可见 placeholder 行仍随正文布局。
-func (m *appModel) renderTerminalReaderSetupPrefix() string {
-	if m.terminalReader.Protocol != termimg.Kitty || m.terminalReader.Setup == "" {
-		return ""
-	}
-	key := kittySetupKey(m.terminalReader.Setup)
-	if key == m.readerSetupKey {
-		return ""
-	}
-	m.readerSetupKey = key
-	return m.terminalReader.Setup
-}
-
+// renderTerminalReaderOverlay 在正文后输出独立图片层。
 func (m *appModel) renderTerminalReaderOverlay(area terminalReaderImageArea) string {
 	if area.w <= 0 || area.h <= 0 || !isOverlayImageProtocol(m.terminalReader.Protocol) || m.terminalReader.Overlay == "" {
 		return ""

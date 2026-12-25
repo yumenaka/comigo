@@ -107,6 +107,9 @@ func metaJSONPath(configDir string, book *model.Book) string {
 
 // TestLoadBooksMinimumVersion 验证支持下限，而非当前程序版本，决定是否重扫。
 func TestLoadBooksMinimumVersion(t *testing.T) {
+	if !config.SupportsBookVersion(config.GetVersion()) {
+		t.Fatalf("程序版本 %s 不能复用自己生成的索引，最低版本为 %s", config.GetVersion(), config.GetMinSupportedVersion())
+	}
 	configDir := useTempConfigDir(t)
 	oldCfg := config.CopyCfg()
 	t.Cleanup(func() { *config.GetCfg() = oldCfg })

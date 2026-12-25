@@ -105,9 +105,6 @@ type openURLResultMsg struct {
 	err error
 }
 
-// tuiScreenClearedMsg 在 Bubble Tea 完成清屏后作废终端侧图片状态。
-type tuiScreenClearedMsg struct{}
-
 // shelfItem 书架列表中的单个条目
 type shelfItem struct {
 	Kind           shelfItemKind // 条目类型
@@ -207,20 +204,18 @@ type appModel struct {
 	coverCache     map[string]coverPreviewState // 已渲染封面缓存，避免频繁滚动时重复解码
 	coverRequestID int                          // 封面异步加载序号，用于丢弃过期结果
 	coverRetryAt   time.Time                    // 当前封面失败后的下次自动重试时间
-	coverSetupKey  string                       // 已发送到 Kitty 的封面 setup key，避免每帧重复传图
 
 	readerProtocol            tuiImageProtocol               // 终端阅读使用的图片协议，现代 Kitty 协议终端会尝试原生图像
 	terminalReader            terminalReaderState            // 终端阅读状态
 	terminalReaderCache       map[string]terminalReaderState // 终端阅读页缓存
 	readerRequestID           int                            // 终端阅读异步加载序号
-	readerSetupKey            string                         // 已发送到 Kitty 的阅读页 setup key，避免每帧重复传图
 	readerAutoFlip            bool                           // 是否正在自动翻页
 	readerAutoInterval        int                            // 自动翻页间隔秒数
 	readerNextAutoAt          time.Time                      // 下一次自动翻页时间
 	terminalReaderFullscreen  bool                           // 终端阅读是否隐藏顶部和底部状态栏
 	readerPendingPage         bool                           // 是否有后台加载中的目标页，加载期间继续显示当前页
 	readerPendingPageIndex    int                            // 后台加载中的目标页索引
-	readerPendingRequestKey   string                         // 后台加载请求 key，避免同一目标页重复发起渲染
+	readerRequestKey          string                         // 后台加载请求 key，避免同一目标页重复发起渲染
 	clearKittyImagesNextFrame bool                           // 切换界面时下一帧清理 Kitty 图像层，避免旧 overlay 残留
 }
 
@@ -401,13 +396,9 @@ func tickCmd() tea.Cmd {
 	})
 }
 
-// clearTUIScreenCmd 保证清屏后先允许下一帧重传 Kitty setup，再执行后续图片同步。
+// clearTUIScreenCmd 让 Bubble Tea 在下一次绘图前清除旧画面并重置逐行差分。
 func clearTUIScreenCmd(next tea.Cmd) tea.Cmd {
-	return tea.Sequence(
-		tea.ClearScreen,
-		func() tea.Msg { return tuiScreenClearedMsg{} },
-		next,
-	)
+	return tea.Sequence(tea.ClearScreen, next)
 }
 
 // startBackendCmd 在后台协程中依次启动 Web 服务、扫描书籍等全部后端流程。
@@ -441,9 +432,6 @@ func (m *appModel) Init() tea.Cmd {
 // Update 实现 tea.Model 接口，处理所有消息分发：窗口变化、定时刷新、后台事件、键盘/鼠标输入。
 func (m *appModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
-	case tuiScreenClearedMsg:
-		m.markKittyImagesCleared()
-		return m, nil
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
@@ -731,20 +719,12 @@ func (m *appModel) View() string {
 
 	layout := m.layout()
 
-	if m.isNarrow() {
-		shelfLines := m.makePanel(locale.GetString("tui_panel_shelf"), m.renderShelfContent(layout.shelf), layout.shelf, m.focus == focusShelf)
-		qrLines := m.makePanel("QRCode", m.renderQRCodeContent(layout.qr), layout.qr, m.focus == focusQRCode)
-		logLines := m.makePanel(locale.GetString("tui_panel_log"), m.renderLogContent(layout.log), layout.log, m.focus == focusLog)
-		var all []string
-		all = append(all, shelfLines...)
-		all = append(all, qrLines...)
-		all = append(all, logLines...)
-		return clearPrefix + strings.Join(all, "\n")
-	}
-
 	shelfLines := m.makePanel(locale.GetString("tui_panel_shelf"), m.renderShelfContent(layout.shelf), layout.shelf, m.focus == focusShelf)
 	qrLines := m.makePanel("QRCode", m.renderQRCodeContent(layout.qr), layout.qr, m.focus == focusQRCode)
 	logLines := m.makePanel(locale.GetString("tui_panel_log"), m.renderLogContent(layout.log), layout.log, m.focus == focusLog)
+	if m.isNarrow() {
+		return clearPrefix + strings.Join(append(append(shelfLines, qrLines...), logLines...), "\n")
+	}
 	coverLines := m.makeStyledPanel(locale.GetString("tui_panel_preview"), m.renderCoverPreviewContent(layout.cover), layout.cover, false)
 
 	rows := mergeWideLayoutRows(layout, shelfLines, logLines, qrLines, coverLines)
@@ -752,7 +732,7 @@ func (m *appModel) View() string {
 	if m.coverProtocol == termimg.ITerm2 {
 		m.protectITerm2CoverRows(rows, layout.cover)
 		// iTerm2 图片放在首行前输出；日志和时间变化不会让 Bubble Tea 重复发送同一张图。
-		return clearPrefix + m.renderCoverSetupPrefix() + overlay + strings.Join(rows, "\n")
+		return clearPrefix + overlay + strings.Join(rows, "\n")
 	}
 	return clearPrefix + m.renderCoverSetupPrefix() + strings.Join(rows, "\n") + overlay
 }
@@ -1566,14 +1546,16 @@ func (m *appModel) renderLogContent(rect panelRect) []string {
 // renderQRCodeContent 渲染 QRCode 面板内容：选中项 URL、二维码、阅读模式和操作按钮。
 func (m *appModel) renderQRCodeContent(rect panelRect) []string {
 	w := rect.innerWidth()
-	m.qrButtonHitbox = nil
+	m.qrButtonHitbox = m.qrButtonHitbox[:0]
 	selURL := m.selectedURL()
 	label := locale.GetString("tui_qr_shelf_url")
 	if item := m.currentItem(); item != nil && item.TargetURL != "" {
 		label = fmt.Sprintf(locale.GetString("tui_qr_selected"), shortenText(item.Title, max(10, w-6)))
 	}
 	lines := []string{label, selURL}
-	if len(m.qrLines) == 0 {
+	// 二维码各行等宽。放不下完整图时保留链接和操作，不显示无法扫描的残片。
+	rows := qrButtonRows()
+	if len(m.qrLines) == 0 || len(lines)+len(m.qrLines)+len(rows) > rect.innerHeight() || runewidth.StringWidth(m.qrLines[0]) > w {
 		lines = append(lines, centerText(locale.GetString("tui_qr_unavailable"), w))
 	} else {
 		for _, qrLine := range m.qrLines {
@@ -1581,8 +1563,9 @@ func (m *appModel) renderQRCodeContent(rect panelRect) []string {
 		}
 	}
 
-	lines = m.appendQRCodeButtonRow(lines, w, []qrAction{qrActionScrollMode, qrActionFlipMode, qrActionCopyURL})
-	lines = m.appendQRCodeButtonRow(lines, w, []qrAction{qrActionTerminalReader, qrActionOpenBrowser})
+	for _, actions := range rows {
+		lines = m.appendQRCodeButtonRow(lines, w, actions)
+	}
 
 	// 操作结果提示行（浏览器打开/URL复制等；加标记强调，不自动隐藏）
 	if m.actionMsg != "" {
@@ -1590,7 +1573,7 @@ func (m *appModel) renderQRCodeContent(rect panelRect) []string {
 		lines = append(lines, formatTUIActionHint(m.actionMsg, w))
 	}
 
-	return fitLines(lines, w, rect.innerHeight())
+	return lines
 }
 
 // appendQRCodeButtonRow 追加一行 QRCode 操作按钮，并记录鼠标点击范围。
@@ -1598,10 +1581,12 @@ func (m *appModel) appendQRCodeButtonRow(lines []string, width int, actions []qr
 	if width <= 0 || len(actions) == 0 {
 		return lines
 	}
+	// 为每个按钮保留边框及间距，窄列只缩短文字，点击区域与显示范围一致。
+	labelWidth := (width+2)/len(actions) - 6
 	parts := make([]string, len(actions))
 	totalWidth := 0
 	for i, action := range actions {
-		parts[i] = m.formatQRButton(action)
+		parts[i] = m.formatQRButton(action, labelWidth)
 		totalWidth += runewidth.StringWidth(parts[i])
 		if i > 0 {
 			totalWidth += 2
@@ -1635,8 +1620,8 @@ func (m *appModel) appendQRCodeButtonRow(lines []string, width int, actions []qr
 }
 
 // formatQRButton 根据当前阅读模式和按钮焦点渲染按钮文本。
-func (m *appModel) formatQRButton(action qrAction) string {
-	label := qrActionLabel(action)
+func (m *appModel) formatQRButton(action qrAction, width int) string {
+	label := shortenText(qrActionLabel(action), width)
 	activeMode := (action == qrActionScrollMode && m.readMode == 0) || (action == qrActionFlipMode && m.readMode == 1)
 	if activeMode || m.qrButtonFocus == action {
 		return "> " + label + " <"

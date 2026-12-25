@@ -538,11 +538,6 @@ func (m *appModel) renderCoverSetupPrefix() string {
 		m.coverPreview.Protocol != termimg.Kitty || m.coverPreview.Setup == "" {
 		return ""
 	}
-	key := kittySetupKey(m.coverPreview.Setup)
-	if key == m.coverSetupKey {
-		return ""
-	}
-	m.coverSetupKey = key
 	return m.coverPreview.Setup
 }
 

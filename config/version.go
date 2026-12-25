@@ -2,7 +2,7 @@ package config
 
 import "golang.org/x/mod/semver"
 
-var version = "v1.4.0"
+var version = "v1.4.1"
 
 // minSupportedVersion 是 metadata 与远程 Comigo 的最小支持版本，仅在数据格式不兼容时提高。
 var minSupportedVersion = "v1.4.0"

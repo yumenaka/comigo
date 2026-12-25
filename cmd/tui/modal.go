@@ -31,7 +31,6 @@ type modalState struct {
 // showModal 打开全局提示弹窗；弹窗会在下一帧接管按键和鼠标事件。
 func (m *appModel) showModal(title string, message string) {
 	m.modal = modalState{Visible: true, Title: title, Message: message}
-	m.markKittyImagesCleared()
 }
 
 // closeModal 关闭弹窗，并同步当前界面的图片状态，恢复被弹窗覆盖的阅读页或预览区。

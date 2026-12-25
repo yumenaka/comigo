@@ -58,13 +58,12 @@ func isTextTUIImageProtocol(protocol tuiImageProtocol) bool {
 func (m *appModel) invalidateTUIImageState() {
 	m.coverRequestID++
 	m.coverPreview = coverPreviewState{}
-	m.markKittyImagesCleared()
 	if m.terminalReader.BookID == "" {
 		return
 	}
 	m.readerRequestID++
 	m.readerPendingPage = false
-	m.readerPendingRequestKey = ""
+	m.readerRequestKey = ""
 	m.terminalReader.Width = 0
 	m.terminalReader.Height = 0
 	m.terminalReader.Protocol = m.readerProtocol
@@ -75,18 +74,11 @@ func (m *appModel) invalidateTUIImageState() {
 	m.terminalReader.Overlay = ""
 }
 
-// markKittyImagesCleared 标记终端侧 Kitty 图像缓存已经不可用，下一帧需要重新发送 setup。
-func (m *appModel) markKittyImagesCleared() {
-	m.coverSetupKey = ""
-	m.readerSetupKey = ""
-}
-
-// renderPendingKittyClearPrefix 消费待清理标记，并作废终端侧 Kitty 图片状态。
+// renderPendingKittyClearPrefix 在切换画面时清理旧图层。
 func (m *appModel) renderPendingKittyClearPrefix() string {
 	if !m.clearKittyImagesNextFrame {
 		return ""
 	}
 	m.clearKittyImagesNextFrame = false
-	m.markKittyImagesCleared()
 	return termimg.ClearAllString()
 }

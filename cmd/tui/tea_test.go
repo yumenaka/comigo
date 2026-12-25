@@ -347,6 +347,22 @@ func TestQRCodeContentDoesNotInsertBlankAroundQRCode(t *testing.T) {
 	}
 }
 
+// 小窗口放不下完整二维码时，仍须显示所有按钮，点击范围不能越过边框。
+func TestCompactQRCodePanel(t *testing.T) {
+	m := &appModel{qrLines: []string{strings.Repeat("█", 33), "QR-bottom"}}
+	for _, rect := range []panelRect{{w: 60, h: 7}, {w: 33, h: 20}} {
+		lines := m.renderQRCodeContent(rect)
+		if strings.Contains(strings.Join(lines, ""), "█") || len(m.qrButtonHitbox) != 5 {
+			t.Fatalf("二维码被裁切或缺少按钮: %v", lines)
+		}
+		for _, box := range m.qrButtonHitbox {
+			if box.row >= rect.innerHeight() || box.end > rect.innerWidth() {
+				t.Fatalf("按钮越界: %+v, 面板: %+v", box, rect)
+			}
+		}
+	}
+}
+
 // 验证裁剪和补齐文本时不会把 ANSI 控制序列算入显示宽度。
 func TestClipAndPadStyledIgnoresANSIWidth(t *testing.T) {
 	line := clipAndPadStyled("\x1b[31mHi\x1b[0m", 5)
@@ -574,14 +590,6 @@ func TestRenderKittyUnicodeImageSplitsSetupAndPlaceholders(t *testing.T) {
 		if got := xansi.StringWidth(line); got != 3 {
 			t.Fatalf("placeholder line width = %d, want 3", got)
 		}
-	}
-}
-
-// 验证 Kitty setup 去重键只取图片 ID，并能越过 tmux 包装前缀。
-func TestKittySetupKeyExtractsImageIDFromTmuxSequence(t *testing.T) {
-	setup := "\x1bPtmux;\x1b\x1b_Ga=T,f=100,t=d,i=42,U=1,c=3,r=2,q=2,m=0;data"
-	if got := kittySetupKey(setup); got != "42" {
-		t.Fatalf("kittySetupKey() = %q, want 42", got)
 	}
 }
 
@@ -821,8 +829,8 @@ func TestRenderCoverSetupPrefixOnlyForCurrentKittyImage(t *testing.T) {
 	if got := model.renderCoverSetupPrefix(); got != ",i=1," {
 		t.Fatalf("cover setup prefix = %q, want image 1 setup", got)
 	}
-	if got := model.renderCoverSetupPrefix(); got != "" {
-		t.Fatalf("cover setup prefix should only be sent once, got %q", got)
+	if got := model.renderCoverSetupPrefix(); got != ",i=1," {
+		t.Fatalf("coalesced cover frame lost setup: %q", got)
 	}
 	model.coverPreview.Setup = ",i=2,"
 	if got := model.renderCoverSetupPrefix(); got != ",i=2," {
@@ -831,18 +839,6 @@ func TestRenderCoverSetupPrefixOnlyForCurrentKittyImage(t *testing.T) {
 	model.coverPreview.BookID = "book2"
 	if got := model.renderCoverSetupPrefix(); got != "" {
 		t.Fatalf("stale cover setup prefix = %q, want empty", got)
-	}
-}
-
-// 验证 Bubble Tea 完成清屏后会作废 Kitty setup，避免终端图片已清除但模型跳过重传。
-func TestScreenClearedInvalidatesKittySetupKeys(t *testing.T) {
-	model := &appModel{coverSetupKey: "cover", readerSetupKey: "reader"}
-	_, cmd := model.Update(tuiScreenClearedMsg{})
-	if cmd != nil {
-		t.Fatal("screen-cleared notification should not start another command")
-	}
-	if model.coverSetupKey != "" || model.readerSetupKey != "" {
-		t.Fatalf("screen clear should invalidate setup keys, cover=%q reader=%q", model.coverSetupKey, model.readerSetupKey)
 	}
 }
 
@@ -1380,22 +1376,17 @@ func TestModalClosesOnEnterAndMouseOK(t *testing.T) {
 	}
 }
 
-// 验证弹窗会删除 Kitty 图层并作废 setup，关闭后可重新传图。
+// 验证弹窗会删除 Kitty 图层，关闭后可重新传图。
 func TestModalClearsKittyImageState(t *testing.T) {
 	model := &appModel{
-		width:          80,
-		height:         24,
-		coverProtocol:  termimg.Kitty,
-		coverSetupKey:  "cover",
-		readerSetupKey: "reader",
+		width:         80,
+		height:        24,
+		coverProtocol: termimg.Kitty,
 	}
 	model.showModal("提示", "消息")
 	view := model.View()
 	if !strings.Contains(view, "a=d,d=A") {
 		t.Fatalf("modal should delete Kitty images, got %q", view)
-	}
-	if model.coverSetupKey != "" || model.readerSetupKey != "" {
-		t.Fatalf("modal should invalidate Kitty setup keys, cover=%q reader=%q", model.coverSetupKey, model.readerSetupKey)
 	}
 	if strings.Contains(view, "\x1b[2J") {
 		t.Fatalf("modal View should not embed a full-screen clear, got %q", view)
@@ -1486,6 +1477,36 @@ func TestTerminalReaderPageTurnDoesNotClearBeforeNewKittyPage(t *testing.T) {
 	}
 }
 
+// 首帧未到时快速翻页再折返，应始终等待最新目标，旧结果不能覆盖缓存命中。
+func TestReaderTurnDuringFirstFrame(t *testing.T) {
+	m := &appModel{width: 100, height: 30, screen: screenReader, readerProtocol: termimg.Kitty,
+		terminalReader:      terminalReaderState{BookID: "book", PageCount: 2},
+		terminalReaderCache: make(map[string]terminalReaderState)}
+	for _, delta := range []int{0, 1, -1} {
+		if delta != 0 {
+			m.moveTerminalReaderPage(delta)
+		}
+		if m.syncTerminalReaderPageCmd() == nil || m.syncTerminalReaderPageCmd() != nil {
+			t.Fatalf("翻页 %d 后应且仅应加载一次", delta)
+		}
+	}
+	old := m.readerRequestID
+	cached := m.terminalReader
+	cached.Loading = false
+	m.storeTerminalReaderCache(cached)
+	m.width++
+	m.syncTerminalReaderPageCmd()
+	resized := m.readerRequestID
+	m.width--
+	m.syncTerminalReaderPageCmd()
+	for _, id := range []int{old, resized} {
+		m.applyTerminalReaderPageMsg(terminalReaderPageMsg{requestID: id, state: terminalReaderState{Loading: true}})
+	}
+	if m.terminalReader.Loading || m.terminalReader.Width != m.renderWidth() {
+		t.Fatal("过期结果覆盖了已恢复的首帧")
+	}
+}
+
 // 验证待加载页面就绪后会替换当前页面。
 func TestTerminalReaderPendingPageReplacesWhenReady(t *testing.T) {
 	model := &appModel{
@@ -1544,18 +1565,19 @@ func TestITerm2PendingPageKeepsOldImageLayer(t *testing.T) {
 	}
 }
 
-// 验证终端阅读器只为 Kitty 协议输出初始化前缀。
-func TestTerminalReaderSetupPrefixOnlyForKitty(t *testing.T) {
-	model := &appModel{terminalReader: terminalReaderState{Protocol: termimg.Kitty, Setup: ",i=1,"}}
-	if got := model.renderTerminalReaderSetupPrefix(); got != ",i=1," {
-		t.Fatalf("reader setup prefix = %q, want image 1 setup", got)
+// Bubble Tea 可以只提交最后一帧。连续重绘或标题变化时，图片所在行必须仍含传输序列。
+func TestReaderKittySetupSurvivesCoalescedFrames(t *testing.T) {
+	m := &appModel{width: 100, height: 24, screen: screenReader,
+		terminalReader: terminalReaderState{Protocol: termimg.Kitty, Setup: ",i=1,"}}
+	first := strings.Split(m.View(), "\n")
+	m.readerPendingPage = true
+	next := strings.Split(m.View(), "\n")
+	if !strings.Contains(next[1], ",i=1,") || first[1] != next[1] {
+		t.Fatal("连续重绘丢失或改变了 Kitty 图片传输行")
 	}
-	if got := model.renderTerminalReaderSetupPrefix(); got != "" {
-		t.Fatalf("reader setup prefix should only be sent once, got %q", got)
-	}
-	model.terminalReader.Protocol = termimg.Halfblocks
-	if got := model.renderTerminalReaderSetupPrefix(); got != "" {
-		t.Fatalf("halfblocks setup prefix = %q, want empty", got)
+	m.terminalReader.Protocol = termimg.Halfblocks
+	if strings.Contains(m.View(), ",i=1,") {
+		t.Fatal("ANSI 模式不能发送 Kitty 图片")
 	}
 }
 
