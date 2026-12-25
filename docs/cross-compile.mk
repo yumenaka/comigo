@@ -66,7 +66,7 @@ else ifneq (,$(findstring MINGW,$(OS)))
   endif
 endif
 
-.PHONY: all tray-all desktop-all desktop-current compileAll android checksums wails-frontend wails-linux-images wails-linux-image-amd64 wails-linux-image-arm64
+.PHONY: all tray-all desktop-all desktop-current compileAll android checksums build-frontend wails-linux-images wails-linux-image-amd64 wails-linux-image-arm64
 
 all: compileAll deb-all tray-all desktop-all
 	@$(MAKE) checksums
@@ -98,7 +98,8 @@ build-wasm:
 		exit 1; \
 	fi
 
-wails-frontend: build-wasm
+# 各平台共用同一次前端构建，确保 Go 编译前已生成最新资源。
+build-frontend: build-wasm
 	bun run build
 
 wails-linux-images: wails-linux-image-amd64 wails-linux-image-arm64
@@ -130,7 +131,7 @@ checksums:
 		mv "$$tmp" "$(notdir $(CHECKSUM_TEXTFILE))"
 
 define build_comi_tar
-$1: build-wasm
+$1: build-frontend
 	@mkdir -p $(BINDIR)/$(NAME)_$(VERSION)_$1
 	GOOS=$2 GOARCH=$3 $(if $4,GOARM=$4 )$(GOBUILD_CROSS) -o $(BINDIR)/$(NAME)_$(VERSION)_$1/$(NAME) ./cmd/comi
 	$(RELEASE_TAR) --directory=$(BINDIR)/$(NAME)_$(VERSION)_$1 -zcvf $(BINDIR)/$(NAME)_$(VERSION)_$1.tar.gz $(NAME)
@@ -138,7 +139,7 @@ $1: build-wasm
 endef
 
 define build_windows_cli
-$1: build-wasm
+$1: build-frontend
 	cd cmd/comi && $(GOVERSIONINFO) $3 -o resource_windows_$2.syso -icon=../../icon.ico -manifest=goversioninfo.exe.manifest versioninfo.json
 	@mkdir -p $(BINDIR)/$(NAME)_$(VERSION)_$1
 	GOOS=windows GOARCH=$2 $(GOBUILD_CROSS) -o $(BINDIR)/$(NAME)_$(VERSION)_$1/$(NAME).exe ./cmd/comi
@@ -149,7 +150,7 @@ endef
 
 # 独立 tray 不加载 Wails，Linux 发布包直接关闭 CGO 交叉编译。
 define build_tray_tar
-$1: build-wasm
+$1: build-frontend
 	@mkdir -p $(BINDIR)/$(TRAY_NAME)_$(VERSION)_$2
 	GOOS=linux GOARCH=$3 $(GOBUILD_CROSS) -tags production -o $(BINDIR)/$(TRAY_NAME)_$(VERSION)_$2/$(TRAY_NAME) ./cmd/comigo
 	$(RELEASE_TAR) --directory=$(BINDIR)/$(TRAY_NAME)_$(VERSION)_$2 -zcvf $(BINDIR)/$(TRAY_NAME)_$(VERSION)_$2.tar.gz $(TRAY_NAME)
@@ -157,7 +158,7 @@ $1: build-wasm
 endef
 
 define build_tray_windows
-$1: build-wasm
+$1: build-frontend
 	cd cmd/comigo && $(GOVERSIONINFO) $4 -o resource_windows_$3.syso -icon=../../icon.ico -manifest=../comi/goversioninfo.exe.manifest -internal-name=$(TRAY_NAME).exe -original-name=$(TRAY_NAME).exe ../comi/versioninfo.json
 	@rm -rf $(BINDIR)/$(TRAY_NAME)_$(VERSION)_$2 $(BINDIR)/$(TRAY_NAME)_$(VERSION)_$2.zip
 	@mkdir -p $(BINDIR)/$(TRAY_NAME)_$(VERSION)_$2
@@ -169,7 +170,7 @@ endef
 
 # desktop 使用带 GTK4/WebKitGTK 的目标架构镜像。
 define build_desktop_linux
-$1: $5 wails-frontend
+$1: $5 build-frontend
 	@mkdir -p $(BINDIR)/$(DESKTOP_NAME)_$(VERSION)_$2
 	docker run --rm --platform linux/$3 \
 		-v "$(CURDIR)":/workspace -w /workspace \
@@ -181,7 +182,7 @@ $1: $5 wails-frontend
 endef
 
 define build_desktop_windows
-$1: wails-frontend
+$1: build-frontend
 	$(GOVERSIONINFO) $4 -o resource_windows_$3.syso -icon=icon.ico -manifest=goversioninfo.exe.manifest versioninfo.json
 	@mkdir -p $(BINDIR)/$(DESKTOP_NAME)_$(VERSION)_$2
 	GOOS=windows GOARCH=$3 $(GOBUILD_WINDOWS_GUI) -tags production,wails -o $(BINDIR)/$(DESKTOP_NAME)_$(VERSION)_$2/$(DESKTOP_NAME).exe .
@@ -190,13 +191,14 @@ $1: wails-frontend
 	rm -f resource_windows_$3.syso
 endef
 
-tray-MacOS_universal: wails-frontend
+# 前端已由父 make 构建，子 make 用 -o 跳过该目标。
+tray-MacOS_universal: build-frontend
 	@$(MAKE) clean-app MAC_APP_NAME=$(TRAY_NAME) MAC_DISPLAY_NAME="$(TRAY_DISPLAY_NAME)" BUNDLE_ID=$(TRAY_BUNDLE_ID) DMG_FILE=$(BINDIR)/$(TRAY_NAME)_$(VERSION)_MacOS_universal.dmg
-	@$(MAKE) dmg MAC_APP_NAME=$(TRAY_NAME) MAC_DISPLAY_NAME="$(TRAY_DISPLAY_NAME)" BUNDLE_ID=$(TRAY_BUNDLE_ID) DMG_FILE=$(BINDIR)/$(TRAY_NAME)_$(VERSION)_MacOS_universal.dmg
+	@$(MAKE) -o build-frontend dmg MAC_APP_NAME=$(TRAY_NAME) MAC_DISPLAY_NAME="$(TRAY_DISPLAY_NAME)" BUNDLE_ID=$(TRAY_BUNDLE_ID) DMG_FILE=$(BINDIR)/$(TRAY_NAME)_$(VERSION)_MacOS_universal.dmg
 
-desktop-MacOS_universal: wails-frontend
+desktop-MacOS_universal: build-frontend
 	@$(MAKE) clean-app MAC_APP_NAME=$(DESKTOP_NAME)
-	@$(MAKE) dmg MAC_APP_NAME=$(DESKTOP_NAME) MAC_DISPLAY_NAME="$(DESKTOP_DISPLAY_NAME)" BUNDLE_ID=$(DESKTOP_BUNDLE_ID) MAC_PACKAGE=. MAC_TAGS=production,wails MAC_AGENT=false DMG_FILE=$(BINDIR)/$(DESKTOP_NAME)_$(VERSION)_MacOS_universal.dmg
+	@$(MAKE) -o build-frontend dmg MAC_APP_NAME=$(DESKTOP_NAME) MAC_DISPLAY_NAME="$(DESKTOP_DISPLAY_NAME)" BUNDLE_ID=$(DESKTOP_BUNDLE_ID) MAC_PACKAGE=. MAC_TAGS=production,wails MAC_AGENT=false DMG_FILE=$(BINDIR)/$(DESKTOP_NAME)_$(VERSION)_MacOS_universal.dmg
 
 # 显式指定资源架构，避免 goversioninfo 在 ARM 宿主机上默认生成 ARM 资源。
 $(eval $(call build_windows_cli,Windows_x86_64,amd64,-arm=false -64))
@@ -220,13 +222,13 @@ $(eval $(call build_comi_tar,MacOS_x86_64,darwin,amd64,))
 $(eval $(call build_comi_tar,MacOS_arm64,darwin,arm64,))
 
 #Android，32位arm，Termux
-Linux_arm_android:
+Linux_arm_android: build-frontend
 	GOARCH=arm GOOS=android $(GOBUILD) -o $(BINDIR)/$(NAME)_$(VERSION)_$@/$(NAME) cmd/comi/main.go
 	$(RELEASE_TAR) --directory=$(BINDIR)/$(NAME)_$(VERSION)_$@ -zcvf $(BINDIR)/$(NAME)_$(VERSION)_$@.tar.gz $(NAME)
 	rm -rf $(BINDIR)/$(NAME)_$(VERSION)_$@
 
 #Android，64位arm，Termux
-Linux_arm64-android:
+Linux_arm64-android: build-frontend
 	GOARCH=arm64 GOOS=android $(GOBUILD) -o $(BINDIR)/$(NAME)_$(VERSION)_$@/$(NAME) cmd/comi/main.go
 	$(RELEASE_TAR) --directory=$(BINDIR)/$(NAME)_$(VERSION)_$@ -zcvf $(BINDIR)/$(NAME)_$(VERSION)_$@.tar.gz $(NAME)
 	rm -rf $(BINDIR)/$(NAME)_$(VERSION)_$@
@@ -247,7 +249,7 @@ DEB_MAINTAINER := Comigo Project <www.bailin.tv@gmail.com>
 DEB_DESCRIPTION := Comic/Book reader server supporting ZIP, RAR, CBZ, EPUB, PDF formats
 
 # Build amd64 .deb package
-deb-amd64: build-wasm
+deb-amd64: build-frontend
 	@echo "==> Building amd64 .deb package..."
 	$(eval DEB_ARCH := amd64)
 	$(eval DEB_DIR := $(BINDIR)/$(NAME)_$(VERSION)_$(DEB_ARCH))
@@ -276,7 +278,7 @@ deb-amd64: build-wasm
 	@echo "==> Created $(BINDIR)/$(NAME)_$(VERSION)_$(DEB_ARCH).deb"
 
 # Build arm64 .deb package
-deb-arm64: build-wasm
+deb-arm64: build-frontend
 	@echo "==> Building arm64 .deb package..."
 	$(eval DEB_ARCH := arm64)
 	$(eval DEB_DIR := $(BINDIR)/$(NAME)_$(VERSION)_$(DEB_ARCH))

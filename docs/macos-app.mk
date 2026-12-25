@@ -6,6 +6,7 @@ BUNDLE_ID ?= xyz.comigo
 MAC_PACKAGE ?= ./cmd/comigo
 MAC_TAGS ?= production
 MAC_AGENT ?= true
+MACOS_MIN_VERSION := 13.0
 
 # 最终 .app 输出目录
 BIN_DIR     := bin
@@ -128,7 +129,7 @@ $(INFO_PLIST_TMP): $(INFO_PLIST) $(VERSION_GO)
 	@plutil -replace CFBundleDisplayName -string "$(MAC_DISPLAY_NAME)" $(INFO_PLIST_TMP)
 	@plutil -replace CFBundleIdentifier -string "$(BUNDLE_ID)" $(INFO_PLIST_TMP)
 	@plutil -replace LSUIElement -bool $(MAC_AGENT) $(INFO_PLIST_TMP)
-	@plutil -replace LSMinimumSystemVersion -string "13.0" $(INFO_PLIST_TMP)
+	@plutil -replace LSMinimumSystemVersion -string "$(MACOS_MIN_VERSION)" $(INFO_PLIST_TMP)
 	@plutil -replace CFBundleExecutable -string "$(MAC_APP_NAME)" $(INFO_PLIST_TMP)
 	@plutil -replace CFBundleVersion -string "$(MAC_VERSION)" $(INFO_PLIST_TMP)
 	@plutil -replace CFBundleShortVersionString -string "$(MAC_VERSION)" $(INFO_PLIST_TMP)
@@ -136,17 +137,12 @@ $(INFO_PLIST_TMP): $(INFO_PLIST) $(VERSION_GO)
 
 version: $(INFO_PLIST_TMP)
 
-# 构建 amd64 版本（使用 CGO 和版本号）
-$(BUILD_DIR)/$(MAC_APP_NAME)_amd64: $(VERSION_GO)
-	@echo "==> 构建 amd64 版本..."
+# 显式覆盖 Wails 的旧链接目标，让两个架构的最低版本与 Info.plist 一致。
+$(BUILD_DIR)/$(MAC_APP_NAME)_%: $(VERSION_GO) build-frontend
+	@echo "==> 构建 $* 版本..."
 	@mkdir -p $(BUILD_DIR)
-	@GOOS=darwin GOARCH=amd64 CGO_ENABLED=1 MACOSX_DEPLOYMENT_TARGET=13.0 go build -tags $(MAC_TAGS) -trimpath -ldflags "-s -w -X 'github.com/yumenaka/comigo/config.version=$(VERSION)'" -o $@ $(MAC_PACKAGE)
-
-# 构建 arm64 版本（使用 CGO 和版本号）
-$(BUILD_DIR)/$(MAC_APP_NAME)_arm64: $(VERSION_GO)
-	@echo "==> 构建 arm64 版本..."
-	@mkdir -p $(BUILD_DIR)
-	@GOOS=darwin GOARCH=arm64 CGO_ENABLED=1 MACOSX_DEPLOYMENT_TARGET=13.0 go build -tags $(MAC_TAGS) -trimpath -ldflags "-s -w -X 'github.com/yumenaka/comigo/config.version=$(VERSION)'" -o $@ $(MAC_PACKAGE)
+	@GOOS=darwin GOARCH=$* CGO_ENABLED=1 MACOSX_DEPLOYMENT_TARGET=$(MACOS_MIN_VERSION) \
+		go build -tags $(MAC_TAGS) -trimpath -ldflags "$(LDFLAGS) -extldflags=-mmacosx-version-min=$(MACOS_MIN_VERSION)" -o $@ $(MAC_PACKAGE)
 
 # 用 lipo 合成 universal binary
 $(BUILD_DIR)/$(MAC_APP_NAME): $(BUILD_DIR)/$(MAC_APP_NAME)_amd64 $(BUILD_DIR)/$(MAC_APP_NAME)_arm64
@@ -189,7 +185,7 @@ dmg: app
 	@cp -R "$(APP_DIR)" "$(DMG_ROOT_DIR)/$(MAC_APP_NAME).app"
 	@ln -s /Applications "$(DMG_ROOT_DIR)/Applications"
 	@echo "==> 生成 $(DMG_FILE)"
-	@hdiutil create -volname "$(MAC_APP_NAME)" -srcfolder "$(DMG_ROOT_DIR)" -ov -format UDZO "$(DMG_FILE)" > /dev/null
+	@diskutil image create from --volumeName "$(MAC_APP_NAME)" --format UDZO "$(DMG_ROOT_DIR)" "$(DMG_FILE)" > /dev/null
 	@rm -rf "$(DMG_ROOT_DIR)" "$(APP_DIR)"
 	@echo "==> 已生成 $(DMG_FILE)"
 

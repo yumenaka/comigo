@@ -15,7 +15,9 @@ import (
 	"github.com/yumenaka/comigo/tools/logger"
 )
 
-//go:embed dist/* static/*
+// 只嵌入前端入口，避免把开发构建残留的 Source Map 打进发布包。
+//
+//go:embed dist/main.js dist/styles.css static/*
 var Frontend embed.FS
 var FrontendFS fs.FS
 

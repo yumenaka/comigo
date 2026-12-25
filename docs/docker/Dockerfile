@@ -27,7 +27,7 @@ COPY .postcssrc ./
 COPY templ/ ./templ/
 
 # 发布构建只生成优化后的 JS 和 CSS，构建上下文排除本机 assets/dist。
-RUN bun install --frozen-lockfile && bun run build --no-source-maps
+RUN bun install --frozen-lockfile && bun run build
 
 # ============================================================================
 # 第二阶段: Go 构建

@@ -1,4 +1,4 @@
-ARG BASE_IMAGE
+ARG BASE_IMAGE=golang:1.27.5-trixie
 FROM ${BASE_IMAGE}
 
 # 仅 Wails3 desktop 使用 GTK4/WebKitGTK；独立 tray 不需要此镜像。
