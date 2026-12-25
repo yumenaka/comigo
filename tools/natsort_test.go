@@ -161,3 +161,15 @@ func Test_Sort2(t *testing.T) {
 %v`, strings.Join(testListSortedOK, "\n"), strings.Join(testListSorted, "\n"))
 	}
 }
+
+// 等值和前导零不能在两个方向上都排在前面。
+func TestNaturalOrderEqualParts(t *testing.T) {
+	for _, p := range [][2]string{{"x", "x"}, {"1", "01"}, {"卷0001.jpg", "卷1.jpg"}, {"0", "00"}} {
+		if Compare(p[0], p[1]) || Compare(p[1], p[0]) {
+			t.Fatal(p)
+		}
+	}
+	if !Compare("1", "01a") || !Compare("99999999999999999999", "100000000000000000000") {
+		t.Fatal("前缀或超长数字顺序错误")
+	}
+}

@@ -3,6 +3,7 @@ package sqlc
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -16,6 +17,24 @@ import (
 // StoreBook 向数据库中插入一本书
 func (db *StoreDatabase) StoreBook(book *model.Book) error {
 	return db.write(func(tx *StoreDatabase) error { return tx.storeBook(book) })
+}
+
+// ReplaceBook 在写事务内读取最后一次进度，新书和旧 ID 一起提交或回滚。
+func (db *StoreDatabase) ReplaceBook(previousID string, book *model.Book) error {
+	return db.write(func(tx *StoreDatabase) error {
+		previous, err := tx.getBook(previousID, false)
+		if err != nil {
+			return err
+		}
+		book.RestoreReadingState(previous)
+		if err := tx.storeBook(book); err != nil {
+			return err
+		}
+		if previousID != book.BookID {
+			return tx.deleteBook(previousID)
+		}
+		return nil
+	})
 }
 
 func (db *StoreDatabase) storeBook(book *model.Book) error {
@@ -53,94 +72,59 @@ func (db *StoreDatabase) storeBook(book *model.Book) error {
 	return nil
 }
 
+// StoreBookMark 在事务内更新单本书的进度。
 func (db *StoreDatabase) StoreBookMark(mark *model.BookMark) error {
-	return db.write(func(tx *StoreDatabase) error { return tx.storeBookMark(mark) })
-}
-
-func (db *StoreDatabase) storeBookMark(mark *model.BookMark) error {
 	if mark == nil {
 		return errors.New("bookmark is nil")
 	}
-	// 获取书籍
-	b, err := db.getBook(mark.BookID)
-	if err != nil {
-		return fmt.Errorf(locale.GetString("err_storebookmark_cannot_find"), mark.BookID)
-	}
-	switch mark.Type {
-	case model.UserMark:
-		// 用户书签的处理逻辑（用户书签可以有多个，但同一页只能有一个用户书签）
-		exists := false
-		for i, existingMark := range b.BookMarks {
-			if existingMark.Type == mark.Type && existingMark.PageIndex == mark.PageIndex {
-				// 更新现有书签
-				b.BookMarks[i] = *mark
-				exists = true
-			}
-		}
-		if !exists {
-			b.BookMarks = append(b.BookMarks, *mark)
-		}
-	case model.AutoMark:
-		// 自动书签的处理逻辑（每本书只有一个自动书签）
-		exists := false
-		for i, existingMark := range b.BookMarks {
-			if existingMark.Type == mark.Type {
-				// 更新现有书签
-				b.BookMarks[i] = *mark
-				exists = true
-			}
-		}
-		if !exists {
-			b.BookMarks = append(b.BookMarks, *mark)
-		}
-	default:
-		// 目前没有其他类型书签
-		return errors.New(locale.GetString("err_storebookmark_unknown_type"))
-	}
-	err = db.saveBookBookmarks(context.Background(), b.BookID, b.BookMarks)
-	if err != nil {
-		return err
-	}
-	return nil
+	return db.updateMark(*mark, false)
 }
 
-func (db *StoreDatabase) GetBookMarks(bookID string) (*model.BookMarks, error) {
-	// 获取书籍
-	b, err := db.GetBook(bookID)
-	if err != nil {
-		return nil, fmt.Errorf(locale.GetString("err_getbookmark_cannot_find"), bookID)
-	}
-	return &b.BookMarks, nil
+// DeleteBookMark 在事务内删除指定页的书签。
+func (db *StoreDatabase) DeleteBookMark(id string, typ model.MarkType, page int) error {
+	return db.updateMark(model.BookMark{BookID: id, Type: typ, PageIndex: page}, true)
 }
 
-// DeleteBookMark 删除指定书籍的特定书签
-// 根据 bookID + markType + pageIndex 唯一确定一个书签
-func (db *StoreDatabase) DeleteBookMark(bookID string, markType model.MarkType, pageIndex int) error {
-	return db.write(func(tx *StoreDatabase) error { return tx.deleteBookMark(bookID, markType, pageIndex) })
-}
-
-func (db *StoreDatabase) deleteBookMark(bookID string, markType model.MarkType, pageIndex int) error {
-	// 获取书籍
-	b, err := db.getBook(bookID)
-	if err != nil {
-		return fmt.Errorf(locale.GetString("err_getbookmark_cannot_find"), bookID)
-	}
-	// 查找并删除匹配的书签
-	found := false
-	newBookMarks := make(model.BookMarks, 0, len(b.BookMarks))
-	for _, mark := range b.BookMarks {
-		if mark.Type == markType && mark.PageIndex == pageIndex {
-			found = true
-			continue // 跳过要删除的书签
+// updateMark 和内存书库共用同一套书签匹配规则。
+func (db *StoreDatabase) updateMark(mark model.BookMark, remove bool) error {
+	return db.write(func(tx *StoreDatabase) error {
+		marks, err := tx.readMarks(mark.BookID)
+		if err != nil {
+			return err
 		}
-		newBookMarks = append(newBookMarks, mark)
+		updated, err := marks.Updated(mark, remove)
+		if err != nil {
+			return err
+		}
+		return tx.saveBookBookmarks(context.Background(), mark.BookID, updated)
+	})
+}
+
+// readMarks 区分不存在的书和无书签的书，不读取页面。
+func (db *StoreDatabase) readMarks(id string) (model.BookMarks, error) {
+	ctx := context.Background()
+	if _, err := db.queries.GetBookByID(ctx, id); err != nil {
+		return nil, fmt.Errorf(locale.GetString("err_getbookmark_cannot_find"), id)
 	}
-	if !found {
-		return fmt.Errorf("bookmark not found: bookID=%s, type=%s, pageIndex=%d", bookID, markType, pageIndex)
+	rows, err := db.queries.ListBookmarksByBookID(ctx, id)
+	if err != nil {
+		return nil, err
 	}
-	b.BookMarks = newBookMarks
-	// 持久化更新
-	return db.saveBookBookmarks(context.Background(), b.BookID, b.BookMarks)
+	return FromSQLCBookmarks(rows), nil
+}
+
+// GetBookMarks 同一读锁内核对书籍和读取书签。
+func (db *StoreDatabase) GetBookMarks(id string) (*model.BookMarks, error) {
+	if err := db.CheckDBQueries(); err != nil {
+		return nil, err
+	}
+	db.mu.RLock()
+	defer db.mu.RUnlock()
+	marks, err := db.readMarks(id)
+	if err != nil {
+		return nil, err
+	}
+	return &marks, nil
 }
 
 // saveBookPageInfos  保存书籍的媒体文件信息
@@ -183,47 +167,76 @@ func (db *StoreDatabase) saveBookBookmarks(ctx context.Context, bookID string, b
 	return nil
 }
 
-// ListBooks  从数据库查询所有书籍的详细信息,避免重复扫描压缩包。忽略已删除书籍
-func (db *StoreDatabase) ListBooks() (list []*model.Book, err error) {
+// CountBooks 统计真实书籍，不加载书目及其关联数据。
+func (db *StoreDatabase) CountBooks(stores []string) (int, error) {
+	db.mu.RLock()
+	defer db.mu.RUnlock()
+	// 两种数据库共用一个数组参数，避免动态拼接占位符。
+	data, err := json.Marshal(stores)
+	if err != nil {
+		return 0, err
+	}
+	n, err := db.queries.CountBooks(context.Background(), string(data))
+	return int(n), err
+}
+
+// ListBooks 完整书库固定三次查询，保留页面及书签顺序。
+func (db *StoreDatabase) ListBooks() ([]*model.Book, error) { return db.listBooks(true, true) }
+
+// ListBookIndex 目录和导航不加载页面，只有展示阅读进度时批量读取书签。
+func (db *StoreDatabase) ListBookIndex(withMarks bool) ([]*model.Book, error) {
+	return db.listBooks(false, withMarks)
+}
+
+// listBooks 同一读锁内按书籍 ID 关联结果，避免对每本书单独查询。
+func (db *StoreDatabase) listBooks(withPages, withMarks bool) ([]*model.Book, error) {
 	if err := db.CheckDBQueries(); err != nil {
 		return nil, err
 	}
 	db.mu.RLock()
 	defer db.mu.RUnlock()
-	return db.listBooks()
-}
-
-func (db *StoreDatabase) listBooks() (list []*model.Book, err error) {
-	if err := db.CheckDBQueries(); err != nil {
-		return nil, fmt.Errorf("GetAllBook: %v", err)
-	}
 	ctx := context.Background()
-
-	// 查询所有书籍（排除已删除的书籍）
-	sqlcBooks, err := db.queries.ListBooks(ctx)
+	rows, err := db.queries.ListBooks(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("list books error: %v", err)
+		return nil, err
 	}
-	// 为每本书查询媒体文件信息
-	pagesMap := make(map[string][]model.PageInfo)
-	bookmarksMap := make(map[string]model.BookMarks)
-	for _, sqlcBook := range sqlcBooks {
-		sqlcPageInfos, err := db.queries.GetPageInfosByBookID(ctx, sqlcBook.BookID)
-		if err != nil {
-			return nil, err
-		} else {
-			pagesMap[sqlcBook.BookID] = FromSQLCPageInfos(sqlcPageInfos)
+	books := make([]*model.Book, len(rows))
+	var byID map[string]*model.Book
+	if withPages || withMarks {
+		byID = make(map[string]*model.Book, len(rows))
+	}
+	for i, row := range rows {
+		books[i] = FromSQLCBook(row)
+		if withPages {
+			books[i].PageInfos = model.PageInfos{}
 		}
-		sqlcBookmarks, err := db.queries.ListBookmarksByBookID(ctx, sqlcBook.BookID)
-		if err != nil {
-			return nil, err
-		} else {
-			bookmarksMap[sqlcBook.BookID] = FromSQLCBookmarks(sqlcBookmarks)
+		if withPages || withMarks {
+			byID[row.BookID] = books[i]
 		}
 	}
-
-	// 批量转换
-	books := FromSQLCBooks(sqlcBooks, pagesMap, bookmarksMap)
+	// PostgreSQL 其他连接可能在两次查询间插入书籍，本次只关联首批已读取的 ID。
+	if withMarks {
+		marks, err := db.queries.ListBookmarks(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, m := range marks {
+			if b := byID[m.BookID]; b != nil {
+				b.BookMarks = append(b.BookMarks, FromSQLCBookmark(m))
+			}
+		}
+	}
+	if withPages {
+		pages, err := db.queries.ListPageInfos(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, p := range pages {
+			if b := byID[p.BookID]; b != nil {
+				b.PageInfos = append(b.PageInfos, FromSQLCPageInfo(p))
+			}
+		}
+	}
 	return books, nil
 }
 
@@ -234,23 +247,25 @@ func (db *StoreDatabase) GetBook(bookID string) (*model.Book, error) {
 	}
 	db.mu.RLock()
 	defer db.mu.RUnlock()
-	return db.getBook(bookID)
+	return db.getBook(bookID, true)
 }
 
-func (db *StoreDatabase) getBook(bookID string) (*model.Book, error) {
+// getBook 重扫替换只需要阅读状态，读取详情才加载旧页面。
+func (db *StoreDatabase) getBook(bookID string, withPages bool) (*model.Book, error) {
 	ctx := context.Background()
 	// 查询书籍基本信息
 	sqlcBook, err := db.queries.GetBookByID(ctx, bookID)
 	if err != nil {
 		return nil, err
 	}
-	// 补充页面信息
 	book := FromSQLCBook(sqlcBook)
-	imagesSQL, err := db.queries.GetPageInfosByBookID(ctx, sqlcBook.BookID)
-	if err != nil {
-		return nil, err
+	if withPages {
+		pages, err := db.queries.GetPageInfosByBookID(ctx, bookID)
+		if err != nil {
+			return nil, err
+		}
+		book.PageInfos = FromSQLCPageInfos(pages)
 	}
-	book.PageInfos = FromSQLCPageInfos(imagesSQL)
 	bookmarksSQL, err := db.queries.ListBookmarksByBookID(ctx, sqlcBook.BookID)
 	if err != nil {
 		return nil, err
@@ -266,7 +281,7 @@ func (db *StoreDatabase) GenerateBookGroup() error {
 	}
 	db.groupsMu.Lock()
 	defer db.groupsMu.Unlock()
-	books, err := db.ListBooks()
+	books, err := db.ListBookIndex(true)
 	if err != nil {
 		return err
 	}

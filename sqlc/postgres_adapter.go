@@ -29,6 +29,23 @@ func (a *postgresAdapter) ListBooks(ctx context.Context) ([]Book, error) {
 	return fromPostgresBooks(books), err
 }
 
+// CountBooks 仅统计可见的非书组记录。
+func (a *postgresAdapter) CountBooks(ctx context.Context, stores string) (int64, error) {
+	return a.queries.CountBooks(ctx, stores)
+}
+
+// ListBookmarks 批量转换所有可见书籍的书签。
+func (a *postgresAdapter) ListBookmarks(ctx context.Context) ([]Bookmark, error) {
+	rows, err := a.queries.ListBookmarks(ctx)
+	return fromPostgresBookmarks(rows), err
+}
+
+// ListPageInfos 批量转换页面，保留原始插入顺序。
+func (a *postgresAdapter) ListPageInfos(ctx context.Context) ([]PageInfo, error) {
+	rows, err := a.queries.ListPageInfos(ctx)
+	return fromPostgresPageInfos(rows), err
+}
+
 func (a *postgresAdapter) DeleteBook(ctx context.Context, bookID string) error {
 	return a.queries.DeleteBook(ctx, bookID)
 }

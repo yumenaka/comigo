@@ -97,7 +97,7 @@ func parseBookmarkMarkType(markType string) (model.MarkType, error) {
 
 // requireBookmarkBook 获取书籍并保留不存在的校验错误。
 func requireBookmarkBook(bookID string) (*model.Book, error) {
-	book, err := model.IStore.GetBook(bookID)
+	book, err := model.GetShelfBook(bookID)
 	if err != nil {
 		return nil, requestValidationError{"book_not_found", fmt.Sprintf(locale.GetString("err_book_not_found"), bookID), map[string]string{"book_id": bookID}}
 	}

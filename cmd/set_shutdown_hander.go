@@ -44,7 +44,7 @@ func Shutdown() {
 	// 清理临时文件
 	if config.GetCfg().ClearCacheExit {
 		logger.Infof("\r"+locale.GetString("start_clear_file")+" CacheDir:%s ", config.GetCfg().CacheDir)
-		allBooks, err := model.IStore.ListBooks()
+		allBooks, err := model.ListBookIndex(false)
 		if err != nil {
 			logger.Infof(locale.GetString("log_error_listing_books"), err)
 		}

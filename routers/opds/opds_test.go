@@ -1,7 +1,6 @@
 package opds
 
 import (
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -14,43 +13,32 @@ import (
 )
 
 type fakeStore struct {
+	model.StoreInterface
+
 	books []*model.Book
 }
 
-func (s *fakeStore) StoreBook(b *model.Book) error { return nil }
-
-func (s *fakeStore) GetBook(id string) (*model.Book, error) {
-	for _, book := range s.books {
-		if book.BookID == id {
-			return book, nil
-		}
-	}
-	return nil, errors.New("book not found")
+// ListBooks 返回独立的索引切片。
+func (s *fakeStore) ListBooks() ([]*model.Book, error) {
+	return append([]*model.Book(nil), s.books...), nil
 }
 
-func (s *fakeStore) DeleteBook(id string) error { return nil }
-
-func (s *fakeStore) ListBooks() ([]*model.Book, error) { return s.books, nil }
-
-func (s *fakeStore) GenerateBookGroup() error { return nil }
-
-func (s *fakeStore) StoreBookMark(mark *model.BookMark) error { return nil }
-
-func (s *fakeStore) GetBookMarks(bookID string) (*model.BookMarks, error) {
-	bookMarks := model.BookMarks{}
-	return &bookMarks, nil
-}
-
-func (s *fakeStore) DeleteBookMark(bookID string, markType model.MarkType, pageIndex int) error {
-	return nil
-}
-
+// withOPDSTestStore 同时放入已移出配置的书，检查嵌套订阅范围。
 func withOPDSTestStore(t *testing.T, store *fakeStore) {
 	t.Helper()
+	old := config.CopyCfg()
+	cfg := config.CopyCfg()
+	cfg.StoreUrls = []string{t.TempDir()}
+	config.ReplaceConfig(cfg)
+	for _, b := range store.books {
+		b.StoreUrl = cfg.StoreUrls[0]
+	}
+	store.books = append(store.books, &model.Book{BookInfo: model.BookInfo{BookID: "hidden", Type: model.TypeDir, Title: "Hidden", StoreUrl: t.TempDir()}})
 	oldStore := model.IStore
 	model.IStore = store
 	t.Cleanup(func() {
 		model.IStore = oldStore
+		config.ReplaceConfig(old)
 	})
 }
 
@@ -102,6 +90,9 @@ func TestBooksHandlerReturnsAcquisitionFeed(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body=%s", rec.Code, body)
 	}
+	if strings.Contains(body, "Hidden") {
+		t.Fatal(body)
+	}
 	if contentType := rec.Header().Get(echo.HeaderContentType); !strings.Contains(contentType, "kind=acquisition") {
 		t.Fatalf("Content-Type = %q, want OPDS acquisition", contentType)
 	}
@@ -119,10 +110,11 @@ func TestBooksHandlerReturnsAcquisitionFeed(t *testing.T) {
 
 // 验证 OPDS 链接会带上反向代理基础路径。
 func TestOPDSLinksRespectBasePath(t *testing.T) {
-	cfg := config.GetCfg()
-	oldBasePath := cfg.BasePath
+	old := config.CopyCfg()
+	cfg := config.CopyCfg()
 	cfg.BasePath = "/proxy"
-	t.Cleanup(func() { cfg.BasePath = oldBasePath })
+	config.ReplaceConfig(cfg)
+	t.Cleanup(func() { config.ReplaceConfig(old) })
 
 	withOPDSTestStore(t, &fakeStore{books: testBooks()})
 	e := echo.New()
@@ -148,7 +140,7 @@ func testBooks() []*model.Book {
 				Type:         model.TypeBooksGroup,
 				Depth:        0,
 				Modified:     modified,
-				ChildBooksID: []string{"book1", "book2"},
+				ChildBooksID: []string{"book1", "book2", "hidden", "group1"},
 			},
 		},
 		{

@@ -48,13 +48,12 @@ func GetBookCover(req Request) (Result, error) {
 		req.ResizeHeight = 352
 	}
 
-	book, err := model.IStore.GetBook(req.BookID)
+	book, err := model.GetShelfBook(req.BookID)
 	if err != nil {
 		logger.Infof(locale.GetString("log_getbook_error_common"), err)
 		return Result{}, fmt.Errorf("%w: %s", ErrBookNotFound, req.BookID)
 	}
 
-	bookCover := book.GetCover()
 	cacheCtx := getCacheContext(book)
 	data, ok := getCached(cacheCtx, req)
 	if !ok {
@@ -64,11 +63,12 @@ func GetBookCover(req Request) (Result, error) {
 		// 缩放失败会保留原始图片，缓存文件的 .jpg 后缀不能决定响应类型。
 		mime := http.DetectContentType(data)
 		if !strings.HasPrefix(mime, "image/") {
-			mime = tools.GetContentTypeByFileName(bookCover.Name)
+			mime = tools.GetContentTypeByFileName(book.ResolveCover().Name)
 		}
 		return Result{Data: data, ContentType: mime}, nil
 	}
 
+	bookCover := book.ResolveCover()
 	needFile := bookCover.Name
 	coverURLPath := config.StripBasePath(bookCover.Url)
 	coverBook := book
@@ -143,7 +143,7 @@ func resolveBookGroupCover(coverURLPath string, fallbackName string) (*model.Boo
 		logger.Infof(locale.GetString("log_child_book_id_missing_in_cover_url"))
 		return nil, "", errors.New("child book id is required in cover url")
 	}
-	childBook, err := model.IStore.GetBook(childID)
+	childBook, err := model.GetShelfBook(childID)
 	if err != nil {
 		logger.Infof(locale.GetString("log_failed_to_get_child_book"), err)
 		return nil, "", fmt.Errorf("%w: %s", ErrBookNotFound, childID)

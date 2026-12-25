@@ -33,7 +33,7 @@ func (db *StoreDatabase) ListCleanupBooks() ([]*model.Book, error) {
 	}
 	books := make([]*model.Book, 0, len(ids))
 	for _, id := range ids {
-		book, err := db.getBook(id)
+		book, err := db.getBook(id, true)
 		if err != nil {
 			return nil, err
 		}

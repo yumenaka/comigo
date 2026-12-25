@@ -12,6 +12,9 @@ type LocalFS struct {
 	options  Options
 }
 
+// GetBasePath 返回本地绝对路径。
+func (l *LocalFS) GetBasePath() string { return l.basePath }
+
 // NewLocalFS 创建本地文件系统实例
 func NewLocalFS(basePath string, opts ...Options) (*LocalFS, error) {
 	// 转换为绝对路径

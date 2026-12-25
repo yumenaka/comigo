@@ -9,14 +9,14 @@ import (
 )
 
 // ShelfPage 书架页面
-templ ShelfPage(c echo.Context, nowBookNum int, storeBookInfos []model.StoreBookInfo, childBookInfos []model.BookInfo) {
+templ ShelfPage(c echo.Context, nowBookNum int, storeBookInfos []model.StoreBookInfo, childBookInfos []model.BookInfo, idx shelfIndex) {
 	@common.Toast()
 	@common.Header(
 		ShelfHeaderLeft(c),
 		ShelfHeaderTitle(getShelfHeaderTitle(c, nowBookNum, storeBookInfos, childBookInfos)),
 		common.HeaderDefaultRight(),
 	)
-	@MainArea(c, nowBookNum, storeBookInfos, childBookInfos)
+	@MainArea(c, nowBookNum, storeBookInfos, childBookInfos, idx)
 	@common.Footer(config.GetVersion())
 	@common.Drawer(c, nil, nil, ShelfDrawerSlot(c), shouldShowShelfReturnIcon(c), getShelfReturnURL(c))
 	@common.QRCode()

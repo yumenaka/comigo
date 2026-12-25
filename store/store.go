@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/yumenaka/comigo/config"
 	"github.com/yumenaka/comigo/model"
@@ -23,8 +22,7 @@ type StoreInfo struct {
 // Store 对应某个扫描路径的子书库，目前只支持本地书库
 type Store struct {
 	StoreInfo
-	BookMap      sync.Map // 拥有的书籍,key是BookID,存储 *Book 与 *BooksGroup
-	BookMarksMap sync.Map // 书签,key是BookID,存储 BookMarks
+	BookMap sync.Map // 拥有的书籍,key是BookID,存储 *Book 与 *BooksGroup
 }
 
 // GenerateBookGroup 分析书库中已有书籍的路径，生成书籍组信息
@@ -33,33 +31,25 @@ func (store *Store) GenerateBookGroup(ids *model.BookIDIndex) error {
 		// Comigo 远程书库直接使用远端返回的书组拓扑，避免本地按路径再生成一份重复书组。
 		return nil
 	}
+	isRemote := tools.IsRemoteStoreURL(store.BackendURL)
 	// 重建时复用旧书组 ID 和阅读状态，数据库不必先删除旧记录。
 	previousGroups := make(map[string]*model.Book)
-	// 遍历 BookMap，清理本地生成的 BooksGroup；远端 Comigo 原本返回的书组带 RemoteBookID，不能删。
+	depthBooksMap := make(map[int][]*model.Book)
+	maxDepth := 0
 	for _, value := range store.BookMap.Range {
 		b := value.(*model.Book)
 		if b.Type == model.TypeBooksGroup && b.RemoteBookID == "" {
 			previousGroups[b.BookPath] = b
-			store.BookMap.Delete(b.BookID)
+			continue
 		}
-	}
-	// 记录已创建过的书组路径，避免重复创建（仅在当前子书库内判重）
-	addedGroupPath := make(map[string]bool)
-	// 然后再重新生成 BooksGroup
-	depthBooksMap := make(map[int][]*model.Book) // key是Depth的临时map
-	// 计算最大深度
-	maxDepth := 0
-	for _, value := range store.BookMap.Range {
-		b := value.(*model.Book)
 		if b.Depth > maxDepth {
 			maxDepth = b.Depth
 		}
 		depthBooksMap[b.Depth] = append(depthBooksMap[b.Depth], b)
 	}
-	// 从深往浅遍历
-	// 如果有几本书同时有同一个父文件夹，那么应该【新建】一本书(组)，并加入到depth-1层里面
-	for depth := maxDepth; depth >= 0; depth-- {
-		// 用父目录“绝对路径”做 key 的 parentMap（仅用 ParentFolder 的名字会发生同名目录误合并）
+	// 从最深一层向根目录归并，深度 0 的书籍无需额外分组。
+	var groups []*model.Book
+	for depth := maxDepth; depth > 0; depth-- {
 		parentTempMap := make(map[string][]*model.Book)
 		// //遍历depth等于i的所有book
 		for _, b := range depthBooksMap[depth] {
@@ -89,65 +79,29 @@ func (store *Store) GenerateBookGroup(ids *model.BookIDIndex) error {
 		}
 		// 循环parentMap，把有相同parent的书创建为一个书组
 		for parentPath, sameParentBookList := range parentTempMap {
-			// depth-1 小于 0 说明已经到达子书库根目录以上，不生成书组
-			if (depth - 1) < 0 {
-				continue
-			}
-			// 书组路径判重（同一子书库内）
-			if addedGroupPath[parentPath] {
-				continue
-			}
-			addedGroupPath[parentPath] = true
-			// 新建一本书,类型是书籍组
-			// 获取父目录信息（作为书组的时间信息来源）
-			var modTime time.Time
-			isRemote := tools.IsRemoteStoreURL(store.BackendURL)
-			if isRemote {
-				// 远程书库：使用 VFS 获取文件信息
-				vfsInstance, err := vfs.GetOrCreate(store.BackendURL, vfs.Options{
-					CacheEnabled: false,
-					Timeout:      10,
-				})
-				if err != nil {
-					// 无法连接远程服务器，退化为使用子项目的时间信息
-					if len(sameParentBookList) > 0 {
-						firstBook := sameParentBookList[0]
-						if firstBook.IsRemote {
-							modTime = firstBook.Modified
-						} else {
-							modTime = time.Now()
-						}
-					} else {
-						modTime = time.Now()
-					}
-				} else {
-					// 尝试获取父目录信息
-					pathInfo, err := vfsInstance.Stat(parentPath)
-					if err != nil {
-						// 父目录可能暂时不可访问，退化为使用子项目的时间信息
-						if len(sameParentBookList) > 0 {
-							firstBook := sameParentBookList[0]
-							modTime = firstBook.Modified
-						} else {
-							modTime = time.Now()
-						}
-					} else {
-						modTime = pathInfo.ModTime()
-					}
-				}
-			} else {
-				// 本地书库：使用 os.Stat
-				pathInfo, err := os.Stat(parentPath)
-				if err != nil {
-					// 父目录可能暂时不可访问，退化为使用子项目的时间信息
-					pathInfo, err = os.Stat(sameParentBookList[0].BookPath)
-					if err != nil {
-						return err
-					}
-				}
-				modTime = pathInfo.ModTime()
-			}
+			// 部分子目录离线时仍可重建其余书组，时间优先沿用旧组，再取最新子书。
 			newBookGroup := previousGroups[parentPath]
+			modTime := sameParentBookList[0].Modified
+			if newBookGroup != nil {
+				modTime = newBookGroup.Modified
+			} else {
+				for _, child := range sameParentBookList[1:] {
+					if child.Modified.After(modTime) {
+						modTime = child.Modified
+					}
+				}
+			}
+			if isRemote {
+				options := vfs.DefaultOptions()
+				options.Timeout = 10
+				if fs, err := vfs.GetOrCreate(store.BackendURL, options); err == nil {
+					if info, err := fs.Stat(parentPath); err == nil {
+						modTime = info.ModTime()
+					}
+				}
+			} else if info, err := os.Stat(parentPath); err == nil {
+				modTime = info.ModTime()
+			}
 			if newBookGroup != nil && config.SupportsBookVersion(newBookGroup.CreatedByVersion) {
 				newBookGroup = newBookGroup.CloneForView()
 				newBookGroup.Modified = modTime
@@ -161,7 +115,7 @@ func (store *Store) GenerateBookGroup(ids *model.BookIDIndex) error {
 				}
 			}
 
-			if len(sameParentBookList) > 0 && sameParentBookList[0].IsRemote {
+			if sameParentBookList[0].IsRemote {
 				// 远程书组由本地扫描生成，必须继承子书的远端定位信息，阅读链接才会带 remote_store。
 				firstBook := sameParentBookList[0]
 				newBookGroup.IsRemote = true
@@ -184,23 +138,21 @@ func (store *Store) GenerateBookGroup(ids *model.BookIDIndex) error {
 			} else {
 				parentName = filepath.Base(parentPath)
 			}
-			if newBookGroup.Title != parentName {
-				newBookGroup.Title = parentName
-			}
-			// 初始化ChildBook
-			// 然后把同一parent的书，都加进某个书籍组
-			for _, bookInList := range sameParentBookList {
-				newBookGroup.ChildBooksID = append(newBookGroup.ChildBooksID, bookInList.BookID)
+			newBookGroup.Title = parentName
+			for _, child := range sameParentBookList {
+				newBookGroup.ChildBooksID = append(newBookGroup.ChildBooksID, child.BookID)
 			}
 			newBookGroup.ChildBooksNum = len(sameParentBookList)
-			// 如果书籍组的子书籍数量等于0，那么不需要添加
-			if newBookGroup.ChildBooksNum == 0 {
-				continue
-			}
 			depthBooksMap[depth-1] = append(depthBooksMap[depth-1], newBookGroup)
-			// 将这本书加到Store的 BookMap 表里面去
-			store.BookMap.Store(newBookGroup.BookID, newBookGroup)
+			groups = append(groups, newBookGroup)
 		}
+	}
+	// 全部计算成功后再替换，单个目录失败不能清空其他书组。
+	for _, group := range previousGroups {
+		store.BookMap.Delete(group.BookID)
+	}
+	for _, group := range groups {
+		store.BookMap.Store(group.BookID, group)
 	}
 	return nil
 }

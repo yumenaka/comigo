@@ -10,25 +10,26 @@ import (
 
 // ScrollPage 定义卷轴阅读页面。
 templ ScrollPage(c echo.Context, book *model.Book, loadMode string, pagedIndex int, pageLimit int) {
+	{{ nav := common.ReaderNavigation(book) }}
 	@InsertData(book, tools.GetServerInfo(
 		tools.ServerInfoParams{
 			Cfg:            config.GetCfg(),
 			Version:        config.GetVersion(),
-			AllBooksNumber: model.GetAllBooksNumber(),
+			AllBooksNumber: nav.Count,
 			ClientIP:       c.RealIP(),
 		}))
 	@common.Toast()
 	if book != nil {
 		@common.Header(
-			common.HeaderBackSortLeft(common.GetReturnUrl(book.BookInfo.BookID)),
-			common.HeaderQuickJumpTitleRemote(common.GetBookTitle(book.BookInfo.BookID), book.BookInfo.BookID, common.QuickJumpBarBooks(book), book.BookInfo.IsRemote),
+			common.HeaderBackSortLeft(nav.ReturnURL),
+			common.HeaderQuickJumpTitleRemote(book.Title, book.BookInfo.BookID, nav.Siblings, book.BookInfo.IsRemote),
 			common.HeaderDefaultRight(),
 		)
-		@MainArea(c, book, loadMode, pagedIndex, pageLimit)
+		@MainArea(c, book, loadMode, pagedIndex, pageLimit, nav.Siblings)
 	}
 	@common.Footer(config.GetVersion())
 	if book != nil {
-		@common.Drawer(c, book, ScrollLoadModeControls(), DrawerSlot(c, book), true, common.GetReturnUrl(book.BookInfo.BookID))
+		@common.Drawer(c, book, ScrollLoadModeControls(), DrawerSlot(c, book), true, nav.ReturnURL)
 	} else {
 		@common.Drawer(c, book, ScrollLoadModeControls(), DrawerSlot(c, book), true, "/")
 	}
@@ -42,10 +43,4 @@ templ InsertData(bookData any, serverStatus any) {
 	if serverStatus != nil {
 		@templ.JSONScript("ServerStatus", serverStatus)
 	}
-}
-
-templ InsertRawJSONScript(data string) {
-	<script>
-		@templ.Raw(data)
-	</script>
 }

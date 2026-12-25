@@ -22,7 +22,7 @@ type readerLinkContext struct {
 func buildReaderLinkContext() readerLinkContext {
 	// 如果只有一本书，二维码展示的 URL 需要附加参数，让读者可以直接去读这本书
 	etcStr := config.PrefixPath("/")
-	allBooks, err := model.IStore.ListBooks()
+	allBooks, err := model.ListShelfBooks(false)
 	if err != nil {
 		logger.Infof(locale.GetString("log_error_listing_books"), err)
 	}

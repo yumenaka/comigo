@@ -1,4 +1,6 @@
-const CACHE_NAME = __COMIGO_READER_PWA_CACHE_NAME__
+// 同源不同路径可独立部署，只清理当前注册作用域创建的旧缓存。
+const CACHE_PREFIX = 'comigo-reader:' + encodeURIComponent(self.registration.scope) + ':'
+const CACHE_NAME = CACHE_PREFIX + __COMIGO_READER_PWA_CACHE_NAME__
 
 const BASE_PATH = (() => {
   const scopePath = new URL(self.registration.scope).pathname
@@ -45,7 +47,7 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key))))
+      .then((keys) => Promise.all(keys.filter((key) => key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME).map((key) => caches.delete(key))))
       .then(() => self.clients.claim()),
   )
 })

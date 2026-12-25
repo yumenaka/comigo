@@ -7,48 +7,11 @@ FROM books
 WHERE book_id = ?
 LIMIT 1;
 
--- Get book by file path
--- name: GetBookByBookPath :one
-SELECT *
-FROM books
-WHERE book_path = ?
-LIMIT 1;
-
 -- List all books
 -- name: ListBooks :many
 SELECT *
 FROM books
 WHERE deleted = FALSE
-ORDER BY modified_time DESC;
-
--- List books by type
--- name: ListBooksByType :many
-SELECT *
-FROM books
-WHERE type = ?
-  AND deleted = FALSE
-ORDER BY modified_time DESC;
-
--- get all store_url for books
--- name: ListAllBookStoreURLs :many
-SELECT DISTINCT store_url
-FROM books
-WHERE deleted = FALSE;
-
--- List books by store path
--- name: ListBooksByStorePath :many
-SELECT *
-FROM books
-WHERE store_url = ?
-  AND deleted = FALSE
-ORDER BY modified_time DESC;
-
--- Search books by title (fuzzy search)
--- name: SearchBooksByTitle :many
-SELECT *
-FROM books
-WHERE title LIKE '%' || ? || '%'
-  AND deleted = FALSE
 ORDER BY modified_time DESC;
 
 -- Insert or update the complete book metadata atomically.
@@ -105,21 +68,6 @@ ON CONFLICT (book_id) DO UPDATE SET
     cover_img_type = excluded.cover_img_type,
     cover_insert_html = excluded.cover_insert_html;
 
--- Update reading progress
--- name: UpdateLastReadPage :exec
-UPDATE bookmarks
-SET page_index = ?,
-    type  = ?,
-    updated_at  = CURRENT_TIMESTAMP
-WHERE book_id = ?;
-
--- Mark book as deleted (soft delete)
--- name: MarkBookAsDeleted :exec
-UPDATE books
-SET deleted       = TRUE,
-    modified_time = CURRENT_TIMESTAMP
-WHERE book_id = ?;
-
 -- Delete book
 -- name: DeleteBook :exec
 DELETE
@@ -135,14 +83,6 @@ FROM page_infos
 WHERE book_id = ?
 ORDER BY id;
 
--- Get specific page by book ID and page number
--- name: GetPageInfoByBookIDAndPage :one
-SELECT *
-FROM page_infos
-WHERE book_id = ?
-  AND page_num = ?
-LIMIT 1;
-
 
 -- Create media file record
 -- name: CreatePageInfo :one
@@ -150,22 +90,6 @@ INSERT INTO page_infos (book_id, name, path, size, mod_time, url, page_num,
                          blurhash, height, width, img_type, insert_html)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING *;
-
--- Update media file information
--- name: UpdatePageInfo :exec
-UPDATE page_infos
-SET name        = ?,
-    path        = ?,
-    size        = ?,
-    mod_time    = ?,
-    url         = ?,
-    blurhash    = ?,
-    height      = ?,
-    width       = ?,
-    img_type    = ?,
-    insert_html = ?
-WHERE book_id = ?
-  AND page_num = ?;
 
 -- Delete all media files for a book
 -- name: DeletePageInfosByBookID :exec
@@ -188,21 +112,6 @@ INSERT INTO bookmarks (type, book_id, book_store_id, page_index, description, cr
 VALUES (?, ?, ?, ?, ?, ?, ?)
 RETURNING *;
 
--- Update a bookmark (by book_id, type)
--- name: UpdateBookmark :exec
-UPDATE bookmarks
-SET description = ?,
-    page_index  = ?,
-    updated_at  = CURRENT_TIMESTAMP
-WHERE book_id = ? and type = ?;
-
--- Delete a bookmark by (book_id, type)
--- name: DeleteBookmarkByBookIDAndType :exec
-DELETE
-FROM bookmarks
-WHERE book_id = ?
-  AND type = ?;
-
 -- Delete all bookmarks for a book
 -- name: DeleteBookmarksByBookID :exec
 DELETE
@@ -212,18 +121,17 @@ WHERE book_id = ?;
 
 -- Statistics queries
 
--- Count total books
 -- name: CountBooks :one
-SELECT COUNT(*)
-FROM books
-WHERE deleted = FALSE;
+SELECT COUNT(*) FROM books WHERE deleted = FALSE AND type <> 'book_group'
+  AND store_url IN (SELECT value FROM json_each(CAST(sqlc.arg(stores) AS TEXT)));
 
--- Count books by type
--- name: CountBooksByType :one
-SELECT COUNT(*)
-FROM books
-WHERE type = ?
-  AND deleted = FALSE;
+-- name: ListBookmarks :many
+SELECT m.* FROM bookmarks m JOIN books b ON b.book_id = m.book_id
+WHERE b.deleted = FALSE ORDER BY m.created_at DESC;
+
+-- name: ListPageInfos :many
+SELECT p.* FROM page_infos p JOIN books b ON b.book_id = p.book_id
+WHERE b.deleted = FALSE ORDER BY p.id;
 
 -- Count media files for a book
 -- name: CountPageInfosByBookID :one

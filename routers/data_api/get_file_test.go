@@ -189,9 +189,10 @@ func TestGetCoverCachedPNG(t *testing.T) {
 	old := config.CopyCfg()
 	cfg := old
 	cfg.ConfigFile = filepath.Join(t.TempDir(), "config.toml")
+	cfg.StoreUrls = []string{t.TempDir()}
 	config.ReplaceConfig(cfg)
 	t.Cleanup(func() { config.ReplaceConfig(old) })
-	book := &model.Book{BookInfo: model.BookInfo{BookID: "book", Type: model.TypePDF}}
+	book := &model.Book{BookInfo: model.BookInfo{BookID: "book", Type: model.TypePDF, StoreUrl: cfg.StoreUrls[0]}}
 	oldStore := model.IStore
 	model.IStore = &zipDownloadStore{book: book}
 	t.Cleanup(func() { model.IStore = oldStore })

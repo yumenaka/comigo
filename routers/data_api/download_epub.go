@@ -23,7 +23,7 @@ func DownloadEpub(c echo.Context) error {
 			logger.Infof("%s", err)
 			return writeRemoteComigoError(c, err)
 		}
-		resp, err := client.GetResponse("/api/download-epub", remoteComigoQuery(c, localBook.RemoteBookID), nil)
+		resp, err := client.GetResponse(c.Request().Context(), "/api/download-epub", remoteComigoQuery(c, localBook.RemoteBookID), nil)
 		if err != nil {
 			logger.Infof("%s", err)
 			return writeRemoteComigoError(c, err)
@@ -64,12 +64,12 @@ func DownloadEpub(c echo.Context) error {
 		return apiresp.Error(c, http.StatusInternalServerError, "create_epub_generator_failed", "Failed to create EPUB generator", err.Error())
 	}
 
-	// 收集图片数据
-	imageFiles := make([]epub.ImageFile, 0, len(book.PageInfos))
-	for _, page := range book.PageInfos {
-		var imgData []byte
-		var imgErr error
-
+	// 生成器按需读取一页，避免提前加载整本。
+	read := func(i int) (string, []byte, error) {
+		page := book.PageInfos[i]
+		if err := c.Request().Context().Err(); err != nil {
+			return page.Name, nil, err
+		}
 		// 根据书籍类型获取图片数据
 		option := fileutil.GetPictureDataOption{
 			PictureName:      page.Name,
@@ -84,24 +84,10 @@ func DownloadEpub(c echo.Context) error {
 			RemoteURL: book.RemoteURL,
 		}
 
-		imgData, _, imgErr = fileutil.GetPictureData(option)
-		if imgErr != nil {
-			logger.Infof(locale.GetString("log_failed_to_get_image_epub"), page.Name, imgErr)
-			continue
-		}
-
-		imageFiles = append(imageFiles, epub.ImageFile{
-			Name: page.Name,
-			Data: imgData,
-		})
+		imgData, _, err := fileutil.GetPictureData(option)
+		return page.Name, imgData, err
 	}
-
-	if len(imageFiles) == 0 {
-		return apiresp.BadRequest(c, "extract_epub_images_failed", "Failed to extract any images from the book", map[string]string{"id": book.BookID})
-	}
-
-	// 创建书籍数据
-	bookData := epub.CreateBookData(book.BookID, book.Title, book.Author, imageFiles)
+	bookData := epub.CreateBookData(book.BookID, book.Title, book.Author)
 
 	// 设置响应头
 	epubFileName := filepath.Base(book.Title)
@@ -111,15 +97,16 @@ func DownloadEpub(c echo.Context) error {
 	}
 	epubFileName += ".epub"
 	setAttachmentHeaders(c, "application/epub+zip", epubFileName)
-	c.Response().WriteHeader(http.StatusOK)
-
-	// 生成 EPUB 并写入响应
-	if err := generator.Generate(c.Response().Writer, bookData, imageFiles); err != nil {
+	if err := generator.Generate(c.Response(), bookData, len(book.PageInfos), read); err != nil {
 		logger.Infof(locale.GetString("log_failed_to_generate_epub"), err)
-		// 由于已经开始写入响应，无法返回 JSON 错误
-		return nil
+		if c.Response().Committed {
+			// 已开始下载，通知 net/http 中止传输，不能追加错误 JSON 或正常结束缺页文件。
+			panic(http.ErrAbortHandler)
+		}
+		c.Response().Header().Del(echo.HeaderContentDisposition)
+		c.Response().Header().Del(echo.HeaderContentType)
+		return apiresp.BadRequest(c, "extract_epub_images_failed", "Failed to extract images from the book", map[string]string{"id": book.BookID})
 	}
-
 	return nil
 }
 

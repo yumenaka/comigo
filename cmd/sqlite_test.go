@@ -77,7 +77,6 @@ func TestSQLiteLibraryWithoutJSON(t *testing.T) {
 	if err := scan.InitAllStore(cfg); err != nil {
 		t.Fatal(err)
 	}
-	SaveMetadata()
 	books, err := model.IStore.ListBooks()
 	if err != nil {
 		t.Fatal(err)
@@ -163,7 +162,6 @@ func TestSQLiteLibraryWithoutJSON(t *testing.T) {
 	if _, err := model.IStore.GetBook(book.BookID); err == nil {
 		t.Fatal("metadata deletion did not reach database")
 	}
-	SaveMetadata()
 	ram, _ := store.RamStore.ListBooks()
 	if len(ram) != 0 {
 		t.Fatal("database data copied into RAM store")

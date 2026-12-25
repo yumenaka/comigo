@@ -14,7 +14,7 @@ func PageHandler(c echo.Context) error {
 	if id := c.Param("id"); id != "" {
 		book, remote, err := comigo_remote.ResolveBook(config.GetCfg().StoreUrls, c.QueryParam(comigo_remote.RemoteStoreQuery), id, "default", config.GetCfg().TimeoutLimitForScan)
 		if !remote {
-			book, err = model.IStore.GetBook(id)
+			book, err = model.GetShelfBook(id)
 		}
 		if err != nil || book == nil || book.Type != model.TypeEpub {
 			return echo.ErrNotFound

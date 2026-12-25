@@ -50,7 +50,7 @@ func ScrollModeHandler(c echo.Context) error {
 		book = remoteBook
 	} else {
 		var err error
-		book, err = model.IStore.GetBook(bookID)
+		book, err = model.GetShelfBook(bookID)
 		if err != nil {
 			logger.Infof(locale.GetString("log_getbook_error_scroll"), err)
 			return renderScrollNotFound(c)
@@ -61,7 +61,7 @@ func ScrollModeHandler(c echo.Context) error {
 	}
 	// 纯文字书没有可供漫画阅读器加载的图片，由用户手动打开排版页。
 	if book.Type == model.TypeEpub && len(book.PageInfos) == 0 {
-		return common.RenderHTML(c, common.Html(c, common.TextEPUB(book), nil))
+		return common.RenderHTML(c, common.HtmlWithTitle(c, book.Title, common.TextEPUB(book), nil))
 	}
 	// HTML 单文件书籍直接返回源文件，避免卷轴模板包裹后破坏原页面结构和脚本。
 	if book.Type == model.TypeHTML {
@@ -79,9 +79,7 @@ func ScrollModeHandler(c echo.Context) error {
 	// 定义模板主体内容。
 	scrollPage := ScrollPage(c, book, loadMode, pagedIndex, pageLimit)
 	// 拼接页面
-	indexHtml := common.Html(
-		c,
-		scrollPage, // define body content
+	indexHtml := common.HtmlWithTitle(c, book.Title, scrollPage, // define body content
 		[]string{
 			"static/js/ws_sync.js",
 			"static/js/flip_modules/interaction_utils.js",

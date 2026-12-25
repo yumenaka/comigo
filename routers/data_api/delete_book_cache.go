@@ -32,7 +32,7 @@ func DeleteBookCache(c echo.Context) error {
 	deleteImageCache := getBoolQueryParam(c, "delete_image_cache", true)
 
 	// 获取书籍信息
-	book, err := model.IStore.GetBook(id)
+	book, err := model.GetShelfBook(id)
 	if err != nil {
 		logger.Infof(locale.GetString("log_getbook_error_common"), err)
 		return apiresp.Error(c, http.StatusNotFound, "book_not_found", "Book not found", map[string]string{"id": id})

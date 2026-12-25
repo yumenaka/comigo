@@ -159,44 +159,6 @@ func ToSQLCCreatePageInfoParams(pageInfo model.PageInfo, bookID string) CreatePa
 	}
 }
 
-// ToSQLCUpdatePageInfoParams 将model.PageInfo转换为sqlc.UpdatePageInfoParams //"Valid"必须是验证条件或true
-func ToSQLCUpdatePageInfoParams(pageInfo model.PageInfo, bookID string) UpdatePageInfoParams {
-	return UpdatePageInfoParams{
-		Name:       pageInfo.Name,
-		Path:       sql.NullString{String: pageInfo.Path, Valid: pageInfo.Path != ""},
-		Size:       sql.NullInt64{Int64: pageInfo.Size, Valid: true},
-		ModTime:    sql.NullTime{Time: pageInfo.ModTime, Valid: !pageInfo.ModTime.IsZero()},
-		Url:        sql.NullString{String: pageInfo.Url, Valid: pageInfo.Url != ""},
-		Blurhash:   sql.NullString{String: pageInfo.Blurhash, Valid: pageInfo.Blurhash != ""},
-		Height:     sql.NullInt64{Int64: int64(pageInfo.Height), Valid: true},
-		Width:      sql.NullInt64{Int64: int64(pageInfo.Width), Valid: true},
-		ImgType:    sql.NullString{String: pageInfo.ImgType, Valid: pageInfo.ImgType != ""},
-		InsertHtml: sql.NullString{String: pageInfo.InsertHtml, Valid: pageInfo.InsertHtml != ""},
-		BookID:     bookID,
-	}
-}
-
-// ==================== 批量转换函数 ====================
-
-// FromSQLCBooks 批量转换sqlc.Book为model.Book
-func FromSQLCBooks(sqlcBooks []Book, pagesMap map[string][]model.PageInfo, bookmarksMap map[string]model.BookMarks) []*model.Book {
-	books := make([]*model.Book, len(sqlcBooks))
-	for i, sqlcBook := range sqlcBooks {
-		books[i] = FromSQLCBook(sqlcBook)
-		if pagesMap != nil {
-			if pages, exists := pagesMap[sqlcBook.BookID]; exists {
-				books[i].PageInfos = pages
-			}
-		}
-		if bookmarksMap != nil {
-			if marks, exists := bookmarksMap[sqlcBook.BookID]; exists {
-				books[i].BookMarks = marks
-			}
-		}
-	}
-	return books
-}
-
 // FromSQLCPageInfos 批量转换sqlc.PageInfo为model.PageInfo
 func FromSQLCPageInfos(sqlcPageInfos []PageInfo) []model.PageInfo {
 	pageInfos := make([]model.PageInfo, len(sqlcPageInfos))

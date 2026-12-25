@@ -217,6 +217,19 @@ func TestSQLiteCompleteMetadataAndAtomicWrites(t *testing.T) {
 		t.Fatal("expected failed transaction")
 	}
 	check(book)
+	// 替换到新 ID 时，旧书删除失败必须回滚新书及迁移的书签。
+	if _, err := db.Exec("CREATE TRIGGER reject_removal BEFORE DELETE ON books BEGIN SELECT RAISE(ABORT, 'test failure'); END"); err != nil {
+		t.Fatal(err)
+	}
+	replacement := book.CloneForView()
+	replacement.BookID = "replacement"
+	if err := store.ReplaceBook(book.BookID, replacement); err == nil {
+		t.Fatal("未报告替换失败")
+	}
+	check(book)
+	if _, err := db.Exec("DROP TRIGGER reject_removal"); err != nil {
+		t.Fatal(err)
+	}
 	var pageID int64
 	if err := db.QueryRow("SELECT min(id) FROM page_infos").Scan(&pageID); err != nil {
 		t.Fatal(err)
@@ -249,7 +262,7 @@ func TestSQLiteCompleteMetadataAndAtomicWrites(t *testing.T) {
 	}
 }
 
-// 重建书组的计算、写入任一阶段失败，都不能丢失原拓扑；成功重建保持 ID。
+// 重建书组写入失败应回滚，子目录暂时不可用时沿用已保存的拓扑和修改时间。
 func TestGenerateBookGroupRollback(t *testing.T) {
 	db, store := newTestStoreDatabase(t)
 	root := t.TempDir()
@@ -297,8 +310,8 @@ func TestGenerateBookGroupRollback(t *testing.T) {
 	if err := os.Remove(dir); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.GenerateBookGroup(); err == nil {
-		t.Fatal("expected filesystem failure")
+	if err := store.GenerateBookGroup(); err != nil {
+		t.Fatal(err)
 	}
 	check()
 	if err := os.Mkdir(dir, 0o700); err != nil {
@@ -422,5 +435,44 @@ func TestSQLiteDoesNotRebuildBusyDatabase(t *testing.T) {
 	}
 	if err := tx.QueryRow("SELECT count(*) FROM books").Scan(&count); err != nil {
 		t.Fatalf("original database no longer readable: %v", err)
+	}
+}
+
+// 书架只读书目和书签，完整列表仍含页面，计数排除书组和软删除。
+func TestBookIndexAndCount(t *testing.T) {
+	db, s := newTestStoreDatabase(t)
+	for _, id := range []string{"a", "b", "group", "deleted"} {
+		b := testBook(id, id, "store", 0)
+		if id == "group" {
+			b.Type = model.TypeBooksGroup
+		}
+		b.PageInfos = model.PageInfos{{Name: "cover.jpg", PageNum: 1}}
+		b.BookMarks = model.BookMarks{{Type: model.AutoMark, PageIndex: 1, BookID: id}}
+		if err := s.StoreBook(b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.Exec("UPDATE books SET deleted=TRUE WHERE book_id='deleted'"); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.CountBooks([]string{"store"}); err != nil || n != 2 {
+		t.Fatal(n, err)
+	}
+	for _, withMarks := range []bool{true, false} {
+		books, err := s.ListBookIndex(withMarks)
+		if err != nil || len(books) != 3 {
+			t.Fatal(books, err)
+		}
+		for _, b := range books {
+			if len(b.PageInfos) != 0 || withMarks != (len(b.BookMarks) == 1) {
+				t.Fatal(b)
+			}
+		}
+	}
+	if _, err := s.GetBookMarks("absent"); err == nil {
+		t.Fatal("缺失书籍被当成空书签")
+	}
+	if books, err := s.ListBooks(); err != nil || len(books) != 3 || len(books[0].PageInfos) != 1 {
+		t.Fatal(books, err)
 	}
 }

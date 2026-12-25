@@ -16,7 +16,11 @@ import (
 	"github.com/yumenaka/comigo/assets/locale"
 	"github.com/yumenaka/comigo/cmd"
 	"github.com/yumenaka/comigo/config"
+	"github.com/yumenaka/comigo/model"
 	"github.com/yumenaka/comigo/routers"
+	"github.com/yumenaka/comigo/sqlc"
+	"github.com/yumenaka/comigo/store"
+	"github.com/yumenaka/comigo/tools/vfs"
 )
 
 type StartConfig struct {
@@ -89,7 +93,10 @@ func Start(configJSON string) string {
 	if err := configureRuntime(cfg); err != nil {
 		return encodeError(err)
 	}
+	// 每次启动只读本次配置目录，不能继承上一宿主的书签和待迁移索引。
+	store.RamStore = &store.StoreInRam{}
 	if err := startEmbeddedServer(cfg); err != nil {
+		releaseLibrary()
 		return encodeError(err)
 	}
 
@@ -106,15 +113,26 @@ func Stop() string {
 		return encodeResult(currentResult(false, ""))
 	}
 
-	cmd.SaveMetadata()
-	_, _ = config.ChangeConfig(false, func(next *config.Config) error { next.AutoRescanIntervalMinutes = 0; return nil })
-	config.StartOrStopAutoRescan()
+	if err := config.GlobalLibraryScanner.Stop(); err != nil {
+		return encodeError(err)
+	}
 	if err := routers.StopWebServer(); err != nil {
 		return encodeError(err)
 	}
+	releaseLibrary()
 
 	lastStartInfo = currentResult(false, "")
 	return encodeResult(lastStartInfo)
+}
+
+// releaseLibrary 请求和调度停止后再释放文件和数据库，失败启动也走同一条路径。
+func releaseLibrary() {
+	vfs.CloseAll()
+	if model.IStore == sqlc.DbStore {
+		sqlc.CloseDatabase()
+	}
+	model.IStore = nil
+	store.RamStore = &store.StoreInRam{}
 }
 
 // GetServerInfo 返回当前嵌入式服务的运行信息。
@@ -147,7 +165,6 @@ func startEmbeddedServer(startCfg StartConfig) error {
 	cmd.LoadUserPlugins()
 	if startCfg.ScanOnStart {
 		cmd.ScanStore()
-		cmd.SaveMetadata()
 	}
 
 	timeout := time.Duration(startCfg.WaitReadyTimeoutSeconds) * time.Second

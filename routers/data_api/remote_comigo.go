@@ -35,7 +35,7 @@ func remoteComigoBookFromRequest(c echo.Context, localBookID string) (*model.Boo
 	if err != nil {
 		return nil, nil, "", true, err
 	}
-	book, err := model.IStore.GetBook(localBookID)
+	book, err := comigo_remote.IndexedBook(storeURL, localBookID)
 	if err != nil {
 		return nil, nil, "", true, err
 	}

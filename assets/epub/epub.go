@@ -11,7 +11,6 @@ import (
 	_ "image/png"
 	"io"
 	"mime"
-	"os"
 	"path/filepath"
 	"strings"
 	"text/template"
@@ -41,13 +40,6 @@ type BookData struct {
 	Language     string     // 语言
 	ModifiedTime string     // 修改时间
 	Pages        []PageData // 所有页面
-}
-
-// ImageFile 图片文件信息
-type ImageFile struct {
-	Name string // 文件名
-	Data []byte // 文件数据
-	Path string // 原始文件路径（用于从磁盘读取）
 }
 
 // Generator EPUB 生成器
@@ -89,164 +81,74 @@ func NewGenerator() (*Generator, error) {
 	return g, nil
 }
 
-// Generate 生成 EPUB 文件，写入到 writer
-func (g *Generator) Generate(w io.Writer, bookData BookData, images []ImageFile) error {
-	// 创建 zip writer
-	zipWriter := zip.NewWriter(w)
-	defer zipWriter.Close()
-
-	// 1. 写入 mimetype（必须是第一个文件，不压缩）
-	mimetypeData, err := assets.Epub.ReadFile("epub/mimetype")
-	if err != nil {
-		return fmt.Errorf("failed to read mimetype: %w", err)
-	}
-	if err := g.writeFileUncompressed(zipWriter, "mimetype", mimetypeData); err != nil {
-		return fmt.Errorf("failed to write mimetype: %w", err)
-	}
-
-	// 2. 写入 META-INF/container.xml
-	containerData, err := assets.Epub.ReadFile("epub/META-INF/container.xml")
-	if err != nil {
-		return fmt.Errorf("failed to read container.xml: %w", err)
-	}
-	if err := g.writeFile(zipWriter, "META-INF/container.xml", containerData); err != nil {
-		return fmt.Errorf("failed to write container.xml: %w", err)
-	}
-
-	// 3. 写入 OEBPS/styles.css
-	stylesData, err := assets.Epub.ReadFile("epub/OEBPS/styles.css")
-	if err != nil {
-		return fmt.Errorf("failed to read styles.css: %w", err)
-	}
-	if err := g.writeFile(zipWriter, "OEBPS/styles.css", stylesData); err != nil {
-		return fmt.Errorf("failed to write styles.css: %w", err)
-	}
-
-	// 先读取图片并改用 EPUB 内部安全文件名，避免原始文件名里的空格或 & 破坏 EPUB。
-	preparedImages := make([]ImageFile, 0, len(images))
-	pages := make([]PageData, 0, len(images))
-	for _, img := range images {
-		imgData := img.Data
-		if imgData == nil && img.Path != "" {
-			var readErr error
-			imgData, readErr = os.ReadFile(img.Path)
-			if readErr != nil {
-				logger.Infof(locale.GetString("log_failed_to_read_image_epub"), img.Path, readErr)
-				continue
-			}
-		}
-
-		width, height := getImageDimensions(imgData)
-		index := len(preparedImages) + 1
-		fileName := epubImageName(index, img.Name)
-		pages = append(pages, PageData{
-			Index:     index,
-			FileName:  fileName,
-			MediaType: getMediaType(fileName),
-			Width:     width,
-			Height:    height,
-		})
-		preparedImages = append(preparedImages, ImageFile{
-			Name: fileName,
-			Data: imgData,
-		})
-	}
-	bookData.Pages = pages
-
-	if len(preparedImages) == 0 {
+// Generate 逐页写入，失败时保留未完成的 ZIP，不为缺页的书生成目录。
+func (g *Generator) Generate(w io.Writer, book BookData, count int, read func(int) (string, []byte, error)) error {
+	if count == 0 {
 		return fmt.Errorf("no images to generate EPUB")
 	}
-
-	// 4. 生成 content.opf
-	contentOpf, err := g.renderTemplate("content.opf.tmpl", bookData)
-	if err != nil {
-		return fmt.Errorf("failed to render content.opf: %w", err)
-	}
-	if err := g.writeFile(zipWriter, "OEBPS/content.opf", contentOpf); err != nil {
-		return fmt.Errorf("failed to write content.opf: %w", err)
-	}
-
-	// 5. 生成 toc.ncx
-	tocNcx, err := g.renderTemplate("toc.ncx.tmpl", bookData)
-	if err != nil {
-		return fmt.Errorf("failed to render toc.ncx: %w", err)
-	}
-	if err := g.writeFile(zipWriter, "OEBPS/toc.ncx", tocNcx); err != nil {
-		return fmt.Errorf("failed to write toc.ncx: %w", err)
-	}
-
-	// 6. 生成 nav.xhtml
-	navXhtml, err := g.renderTemplate("nav.xhtml.tmpl", bookData)
-	if err != nil {
-		return fmt.Errorf("failed to render nav.xhtml: %w", err)
-	}
-	if err := g.writeFile(zipWriter, "OEBPS/nav.xhtml", navXhtml); err != nil {
-		return fmt.Errorf("failed to write nav.xhtml: %w", err)
-	}
-
-	// 7. 生成每个页面的 xhtml 和 写入图片
-	for i, img := range preparedImages {
-		pageData := pages[i]
-		// 生成页面 xhtml
-		pageXhtml, err := g.renderTemplate("page.xhtml.tmpl", pageData)
+	zw := zip.NewWriter(w)
+	// mimetype 必须是首个条目且不压缩。
+	for _, path := range []string{"mimetype", "META-INF/container.xml", "OEBPS/styles.css"} {
+		data, err := assets.Epub.ReadFile("epub/" + path)
 		if err != nil {
-			return fmt.Errorf("failed to render page %d: %w", i+1, err)
+			return err
 		}
-		pagePath := fmt.Sprintf("OEBPS/text/page_%d.xhtml", i+1)
-		if err := g.writeFile(zipWriter, pagePath, pageXhtml); err != nil {
-			return fmt.Errorf("failed to write page %d: %w", i+1, err)
-		}
-
-		// 写入图片
-		imgPath := fmt.Sprintf("OEBPS/images/%s", img.Name)
-		if err := g.writeFile(zipWriter, imgPath, img.Data); err != nil {
-			return fmt.Errorf("failed to write image %s: %w", img.Name, err)
+		if err := writeFile(zw, path, data); err != nil {
+			return err
 		}
 	}
+	book.Pages = make([]PageData, count)
+	for i := range count {
+		name, data, err := read(i)
+		if err != nil {
+			return fmt.Errorf("page %d (%s): %w", i+1, name, err)
+		}
+		if len(data) == 0 {
+			return fmt.Errorf("page %d (%s): empty image", i+1, name)
+		}
+		fileName := epubImageName(i+1, name)
+		width, height := getImageDimensions(data)
+		page := PageData{Index: i + 1, FileName: fileName, MediaType: getMediaType(fileName), Width: width, Height: height}
+		book.Pages[i] = page
+		if err := g.writeTemplate(zw, "page.xhtml", fmt.Sprintf("text/page_%d.xhtml", page.Index), page); err != nil {
+			return err
+		}
+		if err := writeFile(zw, "OEBPS/images/"+fileName, data); err != nil {
+			return err
+		}
+	}
+	// 清单仅依赖页信息，图片字节不再驻留。
+	for _, name := range []string{"content.opf", "toc.ncx", "nav.xhtml"} {
+		if err := g.writeTemplate(zw, name, name, book); err != nil {
+			return err
+		}
+	}
+	return zw.Close()
+}
 
+// writeTemplate 直接向压缩条目渲染页面或清单。
+func (g *Generator) writeTemplate(zw *zip.Writer, name, path string, data any) error {
+	entry, err := zw.Create("OEBPS/" + path)
+	if err != nil {
+		return err
+	}
+	if err := g.templates[name+".tmpl"].Execute(entry, data); err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
 	return nil
 }
 
-// renderTemplate 渲染模板
-func (g *Generator) renderTemplate(name string, data interface{}) ([]byte, error) {
-	tmpl, ok := g.templates[name]
-	if !ok {
-		return nil, fmt.Errorf("template not found: %s", name)
+// writeFile 图片已压缩，直接存储，避免再次压缩占用 CPU。
+func writeFile(zw *zip.Writer, path string, data []byte) error {
+	method := uint16(zip.Deflate)
+	if path == "mimetype" || strings.HasPrefix(path, "OEBPS/images/") {
+		method = zip.Store
 	}
-
-	var buf bytes.Buffer
-	if err := tmpl.Execute(&buf, data); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
-}
-
-// writeFile 写入文件到 zip（使用压缩）
-func (g *Generator) writeFile(zw *zip.Writer, path string, data []byte) error {
-	header := &zip.FileHeader{
-		Name:     path,
-		Method:   zip.Deflate,
-		Modified: time.Now(),
-	}
-	w, err := zw.CreateHeader(header)
+	entry, err := zw.CreateHeader(&zip.FileHeader{Name: path, Method: method})
 	if err != nil {
 		return err
 	}
-	_, err = w.Write(data)
-	return err
-}
-
-// writeFileUncompressed 写入文件到 zip（不压缩，用于 mimetype）
-func (g *Generator) writeFileUncompressed(zw *zip.Writer, path string, data []byte) error {
-	header := &zip.FileHeader{
-		Name:   path,
-		Method: zip.Store, // 不压缩
-	}
-	w, err := zw.CreateHeader(header)
-	if err != nil {
-		return err
-	}
-	_, err = w.Write(data)
+	_, err = entry.Write(data)
 	return err
 }
 
@@ -315,25 +217,6 @@ func getImageDimensions(data []byte) (width, height int) {
 }
 
 // CreateBookData 从书籍信息创建 BookData
-func CreateBookData(bookID, title, author string, imageFiles []ImageFile) BookData {
-	pages := make([]PageData, len(imageFiles))
-	for i, img := range imageFiles {
-		pages[i] = PageData{
-			Index:     i + 1,
-			FileName:  img.Name,
-			MediaType: getMediaType(img.Name),
-		}
-	}
-
-	// 设置默认语言
-	language := "en"
-
-	return BookData{
-		BookID:       bookID,
-		Title:        title,
-		Author:       author,
-		Language:     language,
-		ModifiedTime: time.Now().UTC().Format("2006-01-02T15:04:05Z"),
-		Pages:        pages,
-	}
+func CreateBookData(bookID, title, author string) BookData {
+	return BookData{BookID: bookID, Title: title, Author: author, Language: "en", ModifiedTime: time.Now().UTC().Format(time.RFC3339)}
 }

@@ -54,12 +54,8 @@ func getTranslations(value string) string {
 func GetStoreBookCounts() map[string]int {
 	counts := make(map[string]int)
 
-	// 设置页数量必须和首页一致：先清理已移除书库和源文件不存在的书籍。
-	model.ClearBookWhenStoreUrlNotExist(config.GetCfg().StoreUrls)
-	model.ClearBookNotExist()
-
 	// 获取所有书籍
-	allBooks, err := model.IStore.ListBooks()
+	allBooks, err := model.ListBookIndex(false)
 	if err != nil {
 		logger.Infof(locale.GetString("log_error_listing_books"), err)
 		return counts

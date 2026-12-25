@@ -18,7 +18,7 @@ import (
 )
 
 // PlayerPage 定义播放器页面主体
-func PlayerPage(c echo.Context, book *model.Book, playerData PlayerData) templ.Component {
+func PlayerPage(c echo.Context, book *model.Book, playerData PlayerData, nav common.ReaderNav) templ.Component {
 	return templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
 		templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
 		if templ_7745c5c3_CtxErr := ctx.Err(); templ_7745c5c3_CtxErr != nil {
@@ -39,7 +39,7 @@ func PlayerPage(c echo.Context, book *model.Book, playerData PlayerData) templ.C
 			tools.ServerInfoParams{
 				Cfg:            config.GetCfg(),
 				Version:        config.GetVersion(),
-				AllBooksNumber: model.GetAllBooksNumber(),
+				AllBooksNumber: nav.Count,
 				ClientIP:       c.RealIP(),
 			})).Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
@@ -51,8 +51,8 @@ func PlayerPage(c echo.Context, book *model.Book, playerData PlayerData) templ.C
 		}
 		if book != nil {
 			templ_7745c5c3_Err = common.Header(
-				common.HeaderBackLeft(common.GetReturnUrl(book.BookInfo.BookID)),
-				common.HeaderTextTitleRemote(common.GetBookTitle(book.BookInfo.BookID), book.BookInfo.IsRemote),
+				common.HeaderBackLeft(nav.ReturnURL),
+				common.HeaderTextTitleRemote(book.Title, book.BookInfo.IsRemote),
 				common.HeaderDefaultRight(),
 			).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
@@ -64,7 +64,7 @@ func PlayerPage(c echo.Context, book *model.Book, playerData PlayerData) templ.C
 			}
 		}
 		if book != nil {
-			templ_7745c5c3_Err = common.Drawer(c, book, nil, DrawerSlot(c, book), true, common.GetReturnUrl(book.BookInfo.BookID)).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = common.Drawer(c, book, nil, DrawerSlot(c, book), true, nav.ReturnURL).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

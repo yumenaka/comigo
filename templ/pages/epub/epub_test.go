@@ -3,6 +3,7 @@ package epub
 import (
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -19,11 +20,12 @@ func TestPageUsesIndependentReader(t *testing.T) {
 	oldStore, oldCfg := model.IStore, config.CopyCfg()
 	t.Cleanup(func() { model.IStore = oldStore; config.ReplaceConfig(oldCfg) })
 	model.IStore = &store.StoreInRam{}
-	_, err := config.ChangeConfig(false, func(c *config.Config) error { c.BasePath = "/comics"; return nil })
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := model.IStore.StoreBook(&model.Book{BookInfo: model.BookInfo{BookID: "text", Title: "Text.epub", Type: model.TypeEpub, BookPath: "/private/library/Text.epub"}}); err != nil {
+	cfg := oldCfg
+	cfg.StoreUrls = []string{t.TempDir()}
+	cfg.ConfigFile = filepath.Join(t.TempDir(), "config.toml")
+	cfg.BasePath = "/comics"
+	config.ReplaceConfig(cfg)
+	if err := model.IStore.StoreBook(&model.Book{BookInfo: model.BookInfo{StoreUrl: cfg.StoreUrls[0], BookID: "text", Title: "Text.epub", Type: model.TypeEpub, BookPath: "/private/library/Text.epub"}}); err != nil {
 		t.Fatal(err)
 	}
 	e := echo.New()
@@ -57,14 +59,16 @@ func TestComicReaderEPUBLink(t *testing.T) {
 	oldStore, oldCfg := model.IStore, config.CopyCfg()
 	t.Cleanup(func() { model.IStore = oldStore; config.ReplaceConfig(oldCfg) })
 	model.IStore = &store.StoreInRam{}
-	if _, err := config.ChangeConfig(false, func(c *config.Config) error { c.BasePath = "/comics"; return nil }); err != nil {
-		t.Fatal(err)
-	}
+	cfg := oldCfg
+	cfg.StoreUrls = []string{t.TempDir()}
+	cfg.ConfigFile = filepath.Join(t.TempDir(), "config.toml")
+	cfg.BasePath = "/comics"
+	config.ReplaceConfig(cfg)
 	e := echo.New()
 	e.GET("/comics/flip/:id", flip.FlipModeHandler)
 	e.GET("/comics/scroll/:id", scroll.ScrollModeHandler)
 	for _, id := range []string{"comic", "text"} {
-		book := &model.Book{BookInfo: model.BookInfo{BookID: id, Type: model.TypeEpub, Title: id + ".epub", RemoteStoreKey: "a+b"}}
+		book := &model.Book{BookInfo: model.BookInfo{StoreUrl: cfg.StoreUrls[0], BookID: id, Type: model.TypeEpub, Title: id + ".epub", RemoteStoreKey: "a+b"}}
 		if id == "comic" {
 			book.PageInfos = model.PageInfos{{Name: "cover.jpg"}}
 			book.PageCount = 1

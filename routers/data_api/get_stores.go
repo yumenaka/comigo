@@ -62,7 +62,7 @@ func storeInfo(storeURL string, books []*model.Book) StoreInfo {
 
 // GetStores 返回配置中的书库集合。
 func GetStores(c echo.Context) error {
-	books, err := model.IStore.ListBooks()
+	books, err := model.ListBookIndex(false)
 	if err != nil {
 		return err
 	}
@@ -79,6 +79,7 @@ func GetStore(c echo.Context) error {
 	if err != nil {
 		return err
 	}
+	// 单书库详情包含页面和书签，只有列表可以省略关联数据。
 	books, err := model.IStore.ListBooks()
 	if err != nil {
 		return err

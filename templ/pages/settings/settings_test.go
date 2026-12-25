@@ -11,7 +11,9 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/labstack/echo/v4"
 	"github.com/yumenaka/comigo/config"
@@ -49,6 +51,8 @@ func TestServerPanelAutostart(t *testing.T) {
 
 // 提供设置页书库计数测试所需的最小内存书库。
 type storeBookCountsTestStore struct {
+	model.StoreInterface
+
 	books         map[string]*model.Book
 	deleteCalls   int
 	generateCalls int
@@ -96,8 +100,8 @@ func (s *storeBookCountsTestStore) DeleteBookMark(bookID string, markType model.
 	return nil
 }
 
-// 验证书库计数会清理已经不存在的本地书籍。
-func TestGetStoreBookCountsCleansMissingBooks(t *testing.T) {
+// 统计已索引书籍时不得因源文件离线而删除索引。
+func TestGetStoreBookCountsPreservesOfflineBooks(t *testing.T) {
 	oldCfg := config.CopyCfg()
 	t.Cleanup(func() {
 		*config.GetCfg() = oldCfg
@@ -136,11 +140,11 @@ func TestGetStoreBookCountsCleansMissingBooks(t *testing.T) {
 	model.IStore = testStore
 
 	counts := GetStoreBookCounts()
-	if got := counts[storeBookCountKey(storeDir)]; got != 1 {
-		t.Fatalf("store count = %d, want 1 after missing book cleanup", got)
+	if got := counts[storeBookCountKey(storeDir)]; got != 2 {
+		t.Fatalf("store count = %d, want 2 including offline book", got)
 	}
-	if testStore.deleteCalls != 1 {
-		t.Fatalf("DeleteBook calls = %d, want 1", testStore.deleteCalls)
+	if testStore.deleteCalls != 0 {
+		t.Fatalf("DeleteBook calls = %d, want 0", testStore.deleteCalls)
 	}
 }
 
@@ -216,10 +220,11 @@ func TestGenericConfigEndpointsOnlyAllowRenderedFields(t *testing.T) {
 		name  string
 		field string
 		body  string
-		call  func(echo.Context) error
 	}{
-		{name: "password", field: "Password", body: `{"name":"Password","value":"changed"}`, call: func(c echo.Context) error { _, _, err := updateStringConfigFromJSON(c); return err }},
-		{name: "oversized port", field: "Port", body: `{"name":"Port","value":70000}`, call: func(c echo.Context) error { _, _, _, err := updateNumberConfigFromJSON(c); return err }},
+		{name: "password", field: "Password", body: `{"name":"Password","value":"changed"}`},
+		{name: "oversized port", field: "Port", body: `{"value":70000}`},
+		{name: "missing", field: "Debug", body: `{}`},
+		{name: "wrong type", field: "Debug", body: `{"value":0}`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodPost, "/api/config", strings.NewReader(test.body))
@@ -227,7 +232,7 @@ func TestGenericConfigEndpointsOnlyAllowRenderedFields(t *testing.T) {
 			ctx := e.NewContext(req, httptest.NewRecorder())
 			ctx.SetParamNames("name")
 			ctx.SetParamValues(test.field)
-			if err := test.call(ctx); err == nil {
+			if err := UpdateValueConfigHandler(ctx); err == nil {
 				t.Fatal("unexposed config field should be rejected")
 			}
 		})
@@ -361,5 +366,51 @@ func TestDeleteStoreListFailureKeepsConfig(t *testing.T) {
 	e.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/stores/"+id, nil))
 	if rec.Code != http.StatusInternalServerError || len(config.GetCfg().StoreUrls) != 1 {
 		t.Fatalf("读取失败丢失书库配置: status=%d stores=%v", rec.Code, config.GetCfg().StoreUrls)
+	}
+}
+
+// 空书库每轮重扫只调用一次书组重建。
+type rescanCounter struct {
+	model.StoreInterface
+	scans atomic.Int32
+}
+
+func (s *rescanCounter) GenerateBookGroup() error { s.scans.Add(1); return nil }
+
+// 连续修改端口和图片门槛只触发一次重扫，false 和零值也能保存。
+func TestScalarChangesApplyOnce(t *testing.T) {
+	old, store, signal := config.CopyCfg(), model.IStore, RestartWebServerBroadcast
+	t.Cleanup(func() { config.ReplaceConfig(old); model.IStore = store; RestartWebServerBroadcast = signal })
+	next := config.CopyCfg()
+	next.ConfigFile = filepath.Join(t.TempDir(), "config.toml")
+	next.ReadOnlyMode, next.TemporaryReaderMode = false, false
+	next.StoreUrls = nil
+	next.Port, next.MinImageNum, next.UseCache = 3211, 2, true
+	config.ReplaceConfig(next)
+	counter := &rescanCounter{}
+	model.IStore = counter
+	ch := make(chan string, 2)
+	RestartWebServerBroadcast = &ch
+	e := echo.New()
+	e.PUT("/configs/:name", UpdateValueConfigHandler)
+	for _, test := range [][2]string{{"Port", "3212"}, {"MinImageNum", "0"}, {"UseCache", "false"}} {
+		req := httptest.NewRequest(http.MethodPut, "/configs/"+test[0], strings.NewReader(`{"value":`+test[1]+`}`))
+		req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"value":`+test[1]) {
+			t.Fatal(test, rec.Code, rec.Body.String())
+		}
+	}
+	select {
+	case s := <-ch:
+		if s != "restart_web_server" {
+			t.Fatal(s)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("未收到重启通知")
+	}
+	if counter.scans.Load() != 1 || config.GetCfg().UseCache || config.GetCfg().MinImageNum != 0 {
+		t.Fatal(counter.scans.Load())
 	}
 }

@@ -115,8 +115,11 @@ type shelfItem struct {
 	Subtitle       string        // 副标题（页数、子项数等）
 	BookID         string        // 书籍/书架 ID
 	RemoteStoreKey string        // 远程 Comigo 书库标识
-	TargetURL      string        // 点击后打开的 URL
-	Selectable     bool          // 是否可被选中
+	TargetURL      string        // 仅选中项按需生成
+	bookType       modelpkg.SupportFileType
+	filename       string
+	page           int
+	Selectable     bool // 是否可被选中
 }
 
 // shelfLevel 书架导航栈的一层，用于记录进入子书架的路径
@@ -165,7 +168,9 @@ type layoutState struct {
 
 // appModel 是 Bubble Tea 的核心模型，持有全部 TUI 状态。
 type appModel struct {
-	logBuffer *LogBuffer // 日志缓冲区（由 logger 镜像写入）
+	shelfRevision uint64
+	shelfConfig   *config.Config
+	logBuffer     *LogBuffer // 日志缓冲区（由 logger 镜像写入）
 
 	width  int        // 终端当前宽度
 	height int        // 终端当前高度
@@ -384,7 +389,6 @@ func startBackend() error {
 	routers.StartTailscale()
 	cmd.LoadUserPlugins()
 	cmd.ScanStore()
-	cmd.SaveMetadata()
 	config.StartOrStopAutoRescan()
 	cmd.ProcessReady()
 	return nil
@@ -456,7 +460,14 @@ func (m *appModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.screen == screenReader {
 			return m, tea.Batch(tickCmd(), m.handleReaderAutoFlip(time.Time(msg)))
 		}
-		m.refreshData()
+		// 空闲时刷新日志和提示即可，保留当前书架与二维码。
+		if m.shelfRevision != modelpkg.LibraryRevision.Load() || m.shelfConfig != config.GetCfg() {
+			m.refreshData()
+		} else {
+			m.logs = m.logBuffer.GetLines()
+			m.syncLogOffset()
+			m.refreshStatus()
+		}
 		return m, tea.Batch(tickCmd(), m.handleReaderAutoFlip(time.Time(msg)), m.syncActiveImageCmd())
 	case backendStartedMsg:
 		m.backendReady = true
@@ -765,6 +776,8 @@ func (m *appModel) refreshData() {
 
 // refreshShelf 重新构建当前层级的书架条目列表并更新选中项和书架 URL。
 func (m *appModel) refreshShelf() {
+	m.shelfRevision = modelpkg.LibraryRevision.Load()
+	m.shelfConfig = config.GetCfg()
 	selectedKey := ""
 	if item := m.currentItem(); item != nil {
 		selectedKey = shelfItemIdentity(*item)
@@ -811,8 +824,13 @@ func (m *appModel) setActionMsg(msg string) {
 
 // selectedURL 返回当前选中项的 URL；若无可选项则回退到当前书架 URL。
 func (m *appModel) selectedURL() string {
-	if item := m.currentItem(); item != nil && item.TargetURL != "" {
-		return item.TargetURL
+	if item := m.currentItem(); item != nil {
+		if item.TargetURL == "" && item.BookID != "" && item.Kind != shelfItemBack {
+			item.TargetURL = item.bookTargetURL(m.readMode)
+		}
+		if item.TargetURL != "" {
+			return item.TargetURL
+		}
 	}
 	return m.currentShelfURL
 }
@@ -845,13 +863,13 @@ func (m *appModel) buildCurrentShelfItems() []shelfItem {
 	}
 
 	if len(m.stack) == 0 {
-		return buildTopShelfItems(m.readMode)
+		return buildTopShelfItems()
 	}
-	return buildChildShelfItems(m.stack[len(m.stack)-1], m.readMode)
+	return buildChildShelfItems(m.stack[len(m.stack)-1])
 }
 
 // buildTopShelfItems 构建顶层书架列表（按 StoreUrl 分组，depth=0 的书籍）。
-func buildTopShelfItems(readMode int) []shelfItem {
+func buildTopShelfItems() []shelfItem {
 	if modelpkg.IStore == nil {
 		return []shelfItem{{
 			Kind:       shelfItemHeader,
@@ -861,7 +879,7 @@ func buildTopShelfItems(readMode int) []shelfItem {
 		}}
 	}
 
-	allBooks, err := modelpkg.IStore.ListBooks()
+	allBooks, err := modelpkg.ListShelfBooks(true)
 	if err != nil || len(allBooks) == 0 {
 		return []shelfItem{{
 			Kind:       shelfItemHeader,
@@ -871,6 +889,10 @@ func buildTopShelfItems(readMode int) []shelfItem {
 		}}
 	}
 
+	pages := make(map[string]int, len(allBooks))
+	for _, b := range allBooks {
+		pages[b.BookID] = b.GetLastReadPage()
+	}
 	var items []shelfItem
 	for _, rawStoreURL := range config.GetCfg().StoreUrls {
 		storeID := normalizeStoreID(rawStoreURL)
@@ -895,20 +917,25 @@ func buildTopShelfItems(readMode int) []shelfItem {
 			Selectable: false,
 		})
 		for _, book := range topBooks {
-			items = append(items, convertBookInfo(book, readMode))
+			items = append(items, convertBookInfo(book, pages[book.BookID]))
 		}
 	}
 	return items
 }
 
 // buildChildShelfItems 构建子书架内容列表，包含返回按钮和该书架下的所有子项。
-func buildChildShelfItems(level shelfLevel, readMode int) []shelfItem {
+func buildChildShelfItems(level shelfLevel) []shelfItem {
 	if modelpkg.IStore == nil {
 		return []shelfItem{{Kind: shelfItemHeader, Title: locale.GetString("tui_shelf_not_initialized"), Selectable: false}}
 	}
 
-	parentBook, err := modelpkg.IStore.GetBook(level.BookID)
-	if err != nil {
+	books, err := modelpkg.ListShelfBooks(true)
+	index := make(map[string]*modelpkg.Book, len(books))
+	for _, b := range books {
+		index[b.BookID] = b
+	}
+	parentBook := index[level.BookID]
+	if err != nil || parentBook == nil {
 		return []shelfItem{
 			{Kind: shelfItemBack, Title: locale.GetString("tui_go_back"), Selectable: true},
 			{Kind: shelfItemHeader, Title: locale.GetString("tui_sub_shelf_not_found"), Selectable: false},
@@ -917,8 +944,8 @@ func buildChildShelfItems(level shelfLevel, readMode int) []shelfItem {
 
 	var childBooks modelpkg.BookInfos
 	for _, childID := range parentBook.ChildBooksID {
-		book, childErr := modelpkg.IStore.GetBook(childID)
-		if childErr != nil {
+		book := index[childID]
+		if book == nil {
 			continue
 		}
 		childBooks = append(childBooks, book.BookInfo)
@@ -948,7 +975,7 @@ func buildChildShelfItems(level shelfLevel, readMode int) []shelfItem {
 		Selectable: true,
 	}}
 	for _, book := range childBooks {
-		items = append(items, convertBookInfo(book, readMode))
+		items = append(items, convertBookInfo(book, index[book.BookID].GetLastReadPage()))
 	}
 	return items
 }
@@ -963,8 +990,8 @@ func isShelfEffectivelyEmpty(items []shelfItem) bool {
 	return true
 }
 
-// convertBookInfo 将 BookInfo 转换为 shelfItem，自动判断类型（书籍/子书架）并生成目标 URL。
-func convertBookInfo(book modelpkg.BookInfo, readMode int) shelfItem {
+// convertBookInfo 将 BookInfo 转换为 shelfItem，自动判断类型（书籍/子书架）并保存已读取的页码。
+func convertBookInfo(book modelpkg.BookInfo, page int) shelfItem {
 	kind := shelfItemBook
 	subtitle := buildBookSubtitle(book)
 	if book.Type == modelpkg.TypeBooksGroup {
@@ -976,8 +1003,8 @@ func convertBookInfo(book modelpkg.BookInfo, readMode int) shelfItem {
 		Subtitle:       subtitle,
 		BookID:         book.BookID,
 		RemoteStoreKey: book.RemoteStoreKey,
-		TargetURL:      buildBookTargetURL(book, readMode),
-		Selectable:     true,
+		bookType:       book.Type, filename: book.Title, page: page,
+		Selectable: true,
 	}
 }
 
@@ -1006,32 +1033,28 @@ func buildBookSubtitle(book modelpkg.BookInfo) string {
 	}
 }
 
-// buildBookTargetURL 根据书籍类型和阅读模式构建打开书籍的完整 URL。
+// bookTargetURL 根据书籍类型和阅读模式构建打开书籍的完整 URL。
 // 对普通图片类书籍，readMode=0 使用 /scroll/ 路径，readMode=1 使用 /flip/ 路径。
-func buildBookTargetURL(book modelpkg.BookInfo, readMode int) string {
+func (book shelfItem) bookTargetURL(readMode int) string {
 	baseURL := buildBaseURL()
 	base := strings.TrimRight(baseURL, "/")
 	params := url.Values{}
 	var target string
-	switch book.Type {
+	switch book.bookType {
 	case modelpkg.TypeBooksGroup:
 		target = base + config.PrefixPath("/shelf/"+book.BookID)
 	case modelpkg.TypeVideo, modelpkg.TypeAudio:
 		target = base + config.PrefixPath("/player/"+book.BookID)
 	case modelpkg.TypeHTML, modelpkg.TypeUnknownFile:
-		target = base + config.PrefixPath("/api/raw/"+book.BookID+"/"+url.QueryEscape(book.Title))
+		target = base + config.PrefixPath("/api/raw/"+book.BookID+"/"+url.PathEscape(book.filename))
 	default:
 		prefix := "/scroll/"
 		if readMode == 1 {
 			prefix = "/flip/"
 		}
 		target = base + config.PrefixPath(prefix+book.BookID)
-		if modelpkg.IStore != nil {
-			if marks, err := modelpkg.IStore.GetBookMarks(book.BookID); err == nil && marks != nil {
-				if page := marks.GetLastReadPage(); page > 0 {
-					params.Set("page", strconv.Itoa(page))
-				}
-			}
+		if book.page > 0 {
+			params.Set("page", strconv.Itoa(book.page))
 		}
 	}
 	if book.RemoteStoreKey != "" {

@@ -46,7 +46,7 @@ func PlayerModeHandler(c echo.Context) error {
 		book = remoteBook
 	} else {
 		var err error
-		book, err = model.IStore.GetBook(bookID)
+		book, err = model.GetShelfBook(bookID)
 		if err != nil {
 			logger.Infof(locale.GetString("log_getbook_error_scroll"), err)
 			return renderPlayerNotFound(c)
@@ -57,18 +57,16 @@ func PlayerModeHandler(c echo.Context) error {
 	}
 
 	// 获取同文件夹下的所有书籍作为播放列表
-	playlist := common.QuickJumpBarBooks(book)
+	nav := common.ReaderNavigation(book)
 
 	// 过滤出当前目录下的音视频文件。
-	mediaList := buildMediaPlaylist(playlist)
+	mediaList := buildMediaPlaylist(nav.Siblings)
 	playerData := buildPlayerData(book, mediaList)
 
 	// 定义模板主体内容。
-	playerPage := PlayerPage(c, book, playerData)
+	playerPage := PlayerPage(c, book, playerData, nav)
 	// 拼接页面
-	indexHtml := common.Html(
-		c,
-		playerPage, // define body content
+	indexHtml := common.HtmlWithTitle(c, book.Title, playerPage, // define body content
 		[]string{},
 	)
 	// 渲染页面

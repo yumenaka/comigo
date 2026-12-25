@@ -54,7 +54,7 @@ func shouldRenderScrollPage(loadMode string, pageIndex int, pageLimit int, key i
 // tips：使用 alpine.js 的 x-init 和 fetch API 来加载 HTML 内容
 // tips： Alpine.js 动态CSS，只支持内联写法
 // min-h-16 是为了图片未加载时，图片高度为0，导致页面不美观。极端设置下会导致图片变形。  text-center：居中 alert文字，因为需要等待css加载，所以现在没设置alt文字。
-func MainArea(c echo.Context, book *model.Book, loadMode string, pagedIndex int, pageLimit int) templ.Component {
+func MainArea(c echo.Context, book *model.Book, loadMode string, pagedIndex int, pageLimit int, siblings *model.BookInfos) templ.Component {
 	return templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
 		templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
 		if templ_7745c5c3_CtxErr := ctx.Err(); templ_7745c5c3_CtxErr != nil {
@@ -228,9 +228,9 @@ func MainArea(c echo.Context, book *model.Book, loadMode string, pagedIndex int,
 							return templ_7745c5c3_Err
 						}
 						var templ_7745c5c3_Var11 string
-						templ_7745c5c3_Var11, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.SafeURL(common.GetFileBase64Text(book.BookInfo.BookID, image.Name))).ResolveURL(ctx)
+						templ_7745c5c3_Var11, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.SafeURL(common.GetFileBase64Text(book, image.Name))).ResolveURL(ctx)
 						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `templ/pages/scroll/scroll_main_area.templ`, Line: 110, Col: 87}
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `templ/pages/scroll/scroll_main_area.templ`, Line: 110, Col: 71}
 						}
 						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var11)
 						if templ_7745c5c3_Err != nil {
@@ -268,7 +268,7 @@ func MainArea(c echo.Context, book *model.Book, loadMode string, pagedIndex int,
 			}
 		}
 		if c != nil && c.QueryParam("static") == "" {
-			templ_7745c5c3_Err = ScrollBookSwitch(common.NewBookSwitchView(book.BookInfo.BookID, common.QuickJumpBarBooks(book))).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ScrollBookSwitch(common.NewBookSwitchView(book.BookInfo.BookID, siblings)).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

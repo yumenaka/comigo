@@ -15,6 +15,7 @@ import (
 	"github.com/yumenaka/comigo/sqlc"
 	"github.com/yumenaka/comigo/store"
 	"github.com/yumenaka/comigo/tools/comigo_remote"
+	"github.com/yumenaka/comigo/tools/vfs"
 )
 
 // 提供扫描测试所需的最小配置实现。
@@ -66,7 +67,11 @@ func TestHandleDirectory_ShouldCollectSupportedFiles(t *testing.T) {
 		timeoutLimitForSc: 0,
 	})
 
-	_, _, foundFiles, err := HandleDirectory(root, 0)
+	fs, err := vfs.NewLocalFS(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, foundFiles, err := HandleDirectoryVFS(fs, root, 0)
 	if err != nil {
 		t.Fatalf("HandleDirectory error: %v", err)
 	}
@@ -96,28 +101,30 @@ func TestBookFromLocalDirNodeUsesScannedFiles(t *testing.T) {
 		model.IStore = oldStore
 	})
 
-	node := DirNode{
-		Name: "book",
-		Path: bookDir,
-		Files: []model.PageInfo{{
-			Name:    "001.jpg",
-			Path:    filepath.Join(bookDir, "001.jpg"),
-			PageNum: 1,
-		}, {
-			Name:    "archive.zip",
-			Path:    filepath.Join(bookDir, "archive.zip"),
-			PageNum: 2,
-		}},
+	for _, name := range []string{"001.jpg", "archive.zip"} {
+		if err := os.WriteFile(filepath.Join(bookDir, name), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	InitConfig(&testCfgScan{
 		supportMediaType: []string{".jpg"},
 		supportFileType:  []string{".zip"},
 	})
-	book, err := bookFromLocalDirNode(node, tmp, 0, testBookIDs(t))
+	fs, err := vfs.NewLocalFS(tmp)
 	if err != nil {
-		t.Fatalf("bookFromLocalDirNode error: %v", err)
+		t.Fatal(err)
 	}
-	if len(book.PageInfos) != 1 || book.PageInfos[0].Name != "001.jpg" || book.PageInfos[0].Url == "" {
+	node, archives, err := HandleDirectoryVFS(fs, bookDir, 0)
+	if err != nil || len(archives) != 1 {
+		t.Fatal(archives, err)
+	}
+	var books []*model.Book
+	appendDirBooks(&books, fs, node, tmp, 0, nil, testBookIDs(t))
+	if len(books) != 1 {
+		t.Fatal(books)
+	}
+	book := books[0]
+	if len(book.PageInfos) != 1 || book.PageInfos[0].Name != "001.jpg" || book.PageInfos[0].Url == "" || book.Cover.Name != "001.jpg" {
 		t.Fatalf("PageInfos = %+v, want only media page with generated URL", book.PageInfos)
 	}
 	if book.Type != model.TypeDir || book.BookPath != bookDir {
@@ -144,7 +151,11 @@ func TestAppendLocalDirBooksSkipsOverMaxDepthNode(t *testing.T) {
 		maxScanDepth:     0,
 	})
 	var books []*model.Book
-	appendLocalDirBooks(&books, DirNode{
+	fs, err := vfs.NewLocalFS(tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	appendDirBooks(&books, fs, DirNode{
 		Name: "a",
 		Path: filepath.Join(tmp, "a"),
 		SubDirs: []DirNode{{
@@ -155,7 +166,7 @@ func TestAppendLocalDirBooksSkipsOverMaxDepthNode(t *testing.T) {
 				Path: filepath.Join(nested, "001.jpg"),
 			}},
 		}},
-	}, tmp, nil, testBookIDs(t))
+	}, tmp, 0, nil, testBookIDs(t))
 
 	for _, book := range books {
 		if book.BookPath == nested {
@@ -244,6 +255,20 @@ func TestInitStoreRescansChangedDirectoryBook(t *testing.T) {
 	if refreshed.BookMarks[0].BookStoreID != refreshed.GetStoreID() {
 		t.Fatalf("migrated bookmark BookStoreID = %q, want %q", refreshed.BookMarks[0].BookStoreID, refreshed.GetStoreID())
 	}
+	// 配置增减支持的媒体类型时，目录本身可能没有变化。
+	if err := os.WriteFile(filepath.Join(bookDir, "003.png"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := InitStore(root, scanCfg); err != nil {
+		t.Fatal(err)
+	}
+	scanCfg.supportMediaType = append(scanCfg.supportMediaType, ".png")
+	if err := InitStore(root, scanCfg); err != nil {
+		t.Fatal(err)
+	}
+	if got := mustFindBookByPath(t, bookDir); got.PageCount != 3 || len(got.BookMarks) != 1 {
+		t.Fatal(got)
+	}
 	if oldBookID == "" || refreshed.BookID == "" {
 		t.Fatalf("book IDs should not be empty: old=%q new=%q", oldBookID, refreshed.BookID)
 	}
@@ -284,12 +309,13 @@ func testInitComigoStore(t *testing.T, database bool) {
 			{Name: "001.jpg", Url: "/api/get-file?id=nested-remote&filename=001.jpg"},
 			{Name: "002.jpg", Url: "/api/get-file?id=nested-remote&filename=002.jpg"},
 		}},
+		"empty": {BookInfo: model.BookInfo{BookID: "empty", Type: model.TypeZip}},
 		"group": {BookInfo: model.BookInfo{
 			BookID:       "group",
 			Title:        "Mixed Group",
 			Type:         model.TypeBooksGroup,
 			Depth:        0,
-			ChildBooksID: []string{"local", "nested-remote"},
+			ChildBooksID: []string{"local", "nested-remote", "empty", "group"},
 		}},
 	}
 	failedPath := ""
@@ -310,7 +336,7 @@ func testInitComigoStore(t *testing.T, database bool) {
 					remoteBooks["nested-remote"].BookInfo,
 				},
 			}})
-		case "/api/books/local", "/api/books/nested-remote", "/api/books/group":
+		case "/api/books/local", "/api/books/nested-remote", "/api/books/group", "/api/books/empty":
 			book, ok := remoteBooks[strings.TrimPrefix(r.URL.Path, "/api/books/")]
 			if !ok {
 				http.NotFound(w, r)
@@ -336,8 +362,6 @@ func testInitComigoStore(t *testing.T, database bool) {
 		t.Cleanup(sqlc.CloseDatabase)
 	}
 
-	// 入库流程读取全局最小图片数，测试里固定成 1，避免本机配置影响断言。
-	config.GetCfg().MinImageNum = 1
 	t.Cleanup(func() {
 		model.IStore = oldStore
 		*config.GetCfg() = oldCfg
@@ -351,7 +375,7 @@ func testInitComigoStore(t *testing.T, database bool) {
 	if err := model.IStore.StoreBook(blocker); err != nil {
 		t.Fatal(err)
 	}
-	scanCfg := &testCfgScan{timeoutLimitForSc: 5}
+	scanCfg := &testCfgScan{timeoutLimitForSc: 5, minImageNum: 1}
 	if err := InitStore(server.URL, scanCfg); err != nil {
 		t.Fatalf("InitStore remote Comigo: %v", err)
 	}
@@ -373,12 +397,15 @@ func testInitComigoStore(t *testing.T, database bool) {
 		t.Fatal("嵌套远程书被误导入")
 	}
 	// 混合书组应同步移除被跳过的远程子书，避免前端拿到不存在的 ChildBooksID。
-	if len(group.ChildBooksID) != 1 || group.ChildBooksID[0] != localID {
+	if group.ChildBooksNum != 1 || len(group.ChildBooksID) != 1 || group.ChildBooksID[0] != localID {
 		t.Fatalf("书组子书 ID = %v，期望只保留 %q", group.ChildBooksID, localID)
 	}
 	book, err := model.IStore.GetBook(localID)
 	if err != nil || book.RemoteBookID != "local" || book.RemoteShelfName != "Remote Shelf" || book.RemoteShelfKey == "" || book.RemoteStoreKey == "" {
 		t.Fatalf("remote fields lost: %#v, %v", book, err)
+	}
+	if _, err := comigo_remote.IndexedBook(server.URL+"/other", localID); err == nil {
+		t.Fatal("允许跨书库解析远端 ID")
 	}
 	refreshed, handled, err := comigo_remote.ResolveBook([]string{server.URL}, book.RemoteStoreKey, localID, "default", 5)
 	if err != nil || !handled || refreshed.BookID != localID || !strings.Contains(refreshed.PageInfos[0].Url, "id="+localID) {
@@ -464,7 +491,13 @@ func TestDeleteStaleComigoRemoteBooksRemovesGeneratedGroups(t *testing.T) {
 		}
 	}
 
-	deleteStaleComigoRemoteBooks(remoteStore, map[string]bool{"current": true, "original-remote-group": true})
+	existing, err := model.IStore.ListBooks()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := deleteStaleComigoRemoteBooks(remoteStore, existing, map[string]string{"remote-current": "current", "remote-group": "original-remote-group"}); err != nil {
+		t.Fatal(err)
+	}
 
 	if _, err := model.IStore.GetBook("current"); err != nil {
 		t.Fatalf("当前远程书被误删: %v", err)
@@ -548,9 +581,12 @@ func TestUnchangedRescanListsBooksOnce(t *testing.T) {
 			if err := InitStore(root, cfg); err != nil {
 				t.Fatal(err)
 			}
-			counted.calls = 0
+			counted.calls, counted.loads = 0, 0
 			if err := InitStore(root, cfg); err != nil {
 				t.Fatal(err)
+			}
+			if backend == "sqlite" && counted.loads != 1 {
+				t.Fatal("失败记录读取次数", counted.loads)
 			}
 			if counted.calls != 1 {
 				t.Fatalf("ListBooks calls = %d, want 1", counted.calls)
@@ -561,7 +597,16 @@ func TestUnchangedRescanListsBooksOnce(t *testing.T) {
 
 type countingScanStore struct {
 	model.StoreInterface
-	calls int
+	calls, loads int
+}
+
+// 将失败记录读取传给实际数据库并计数。
+func (s *countingScanStore) LoadScanFailures() (scanFailureCache, error) {
+	s.loads++
+	return s.StoreInterface.(scanFailureStore).LoadScanFailures()
+}
+func (s *countingScanStore) SaveScanFailures(records scanFailureCache) error {
+	return s.StoreInterface.(scanFailureStore).SaveScanFailures(records)
 }
 
 func (s *countingScanStore) ListBooks() ([]*model.Book, error) {
@@ -581,4 +626,48 @@ func testBookIDs(t *testing.T) *model.BookIDIndex {
 		t.Fatal(err)
 	}
 	return ids
+}
+
+// 在本地模拟远端目录并统计列举次数。
+type countedRemote struct {
+	vfs.FileSystem
+	reads int
+}
+
+func (f *countedRemote) IsRemote() bool { return true }
+func (f *countedRemote) ReadDir(path string) ([]vfs.DirEntry, error) {
+	f.reads++
+	return f.FileSystem.ReadDir(path)
+}
+
+// 根目录与两层子目录只列举三次，取图信息复用扫描结果。
+func TestRemoteDirectoryListedOnce(t *testing.T) {
+	old, prev, scanCfg := config.CopyCfg(), model.IStore, cfg
+	defer func() { config.ReplaceConfig(old); model.IStore = prev; cfg = scanCfg }()
+	c := config.CopyCfg()
+	c.ConfigFile = filepath.Join(t.TempDir(), "config.toml")
+	c.MinImageNum = 1
+	config.ReplaceConfig(c)
+	model.IStore = &store.StoreInRam{}
+	InitConfig(&testCfgScan{supportMediaType: []string{".jpg"}, maxScanDepth: -1})
+	root := t.TempDir()
+	leaf := filepath.Join(root, "a", "b")
+	if err := os.MkdirAll(leaf, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(leaf, "1.jpg"), []byte("test"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	fs, err := vfs.NewLocalFS(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	remote := &countedRemote{FileSystem: fs}
+	if err := scanPath(remote, "webdav://example.invalid", nil, testBookIDs(t), &scanFailures{}); err != nil {
+		t.Fatal(err)
+	}
+	book := mustFindBookByPath(t, leaf)
+	if remote.reads != 3 || book.Depth != 1 || !book.IsRemote || book.Cover.Name != "1.jpg" {
+		t.Fatal(remote.reads, book)
+	}
 }

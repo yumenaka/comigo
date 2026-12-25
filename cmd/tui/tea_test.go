@@ -91,14 +91,12 @@ func TestBuildBookTargetURLUsesBookmarkPage(t *testing.T) {
 	cfg.KeyFile = ""
 	cfg.AutoTLSCertificate = false
 
-	marks := modelpkg.BookMarks{{Type: modelpkg.AutoMark, PageIndex: 7}}
-	restoreModelStore(t, &tuiTestStore{marks: marks})
 	book := modelpkg.BookInfo{BookID: "book", Type: modelpkg.TypeZip, RemoteStoreKey: "remote store"}
 
-	if got, want := buildBookTargetURL(book, 0), "http://example.com:1234/scroll/book?page=7&remote_store=remote+store"; got != want {
+	if got, want := convertBookInfo(book, 7).bookTargetURL(0), "http://example.com:1234/scroll/book?page=7&remote_store=remote+store"; got != want {
 		t.Fatalf("scroll target = %q, want %q", got, want)
 	}
-	if got, want := buildBookTargetURL(book, 1), "http://example.com:1234/flip/book?page=7&remote_store=remote+store"; got != want {
+	if got, want := convertBookInfo(book, 7).bookTargetURL(1), "http://example.com:1234/flip/book?page=7&remote_store=remote+store"; got != want {
 		t.Fatalf("flip target = %q, want %q", got, want)
 	}
 }
@@ -133,12 +131,12 @@ func TestBuildBookTargetURLKeepsRemoteStoreForEveryBookType(t *testing.T) {
 		{
 			name: "raw",
 			book: modelpkg.BookInfo{BookID: "raw", Title: "file name.html", Type: modelpkg.TypeHTML, RemoteStoreKey: "remote store"},
-			want: "http://example.com:1234/api/raw/raw/file+name.html?remote_store=remote+store",
+			want: "http://example.com:1234/api/raw/raw/file%20name.html?remote_store=remote+store",
 		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			if got := buildBookTargetURL(test.book, 0); got != test.want {
+			if got := convertBookInfo(test.book, 0).bookTargetURL(0); got != test.want {
 				t.Fatalf("buildBookTargetURL() = %q, want %q", got, test.want)
 			}
 		})
@@ -1648,6 +1646,9 @@ func restoreModelStore(t *testing.T, store modelpkg.StoreInterface) {
 }
 
 type tuiTestStore struct {
+	modelpkg.StoreInterface
+
+	lists int
 	books map[string]*modelpkg.Book
 	marks modelpkg.BookMarks
 }
@@ -1673,6 +1674,7 @@ func (s *tuiTestStore) DeleteBook(id string) error {
 }
 
 func (s *tuiTestStore) ListBooks() ([]*modelpkg.Book, error) {
+	s.lists++
 	books := make([]*modelpkg.Book, 0, len(s.books))
 	for _, book := range s.books {
 		books = append(books, book)
@@ -1694,4 +1696,31 @@ func (s *tuiTestStore) GetBookMarks(_ string) (*modelpkg.BookMarks, error) {
 
 func (s *tuiTestStore) DeleteBookMark(_ string, _ modelpkg.MarkType, _ int) error {
 	return nil
+}
+
+// 空闲计时不查库，写入进度后下次计时只重建一次书架。
+func TestShelfTickFollowsLibraryRevision(t *testing.T) {
+	old := config.CopyCfg()
+	defer config.ReplaceConfig(old)
+	cfg := config.CopyCfg()
+	cfg.DisableLAN = true
+	cfg.StoreUrls = []string{t.TempDir()}
+	config.ReplaceConfig(cfg)
+	book := &modelpkg.Book{BookInfo: modelpkg.BookInfo{BookID: "sample", StoreUrl: cfg.StoreUrls[0], Type: modelpkg.TypeZip}}
+	s := &tuiTestStore{books: map[string]*modelpkg.Book{"sample": book}}
+	restoreModelStore(t, s)
+	m := &appModel{logBuffer: NewLogBuffer()}
+	m.refreshData()
+	for range 10 {
+		m.Update(tickMsg(time.Now()))
+	}
+	if s.lists != 1 {
+		t.Fatalf("空闲重复查询 %d 次", s.lists)
+	}
+	book.BookMarks = modelpkg.BookMarks{{Type: modelpkg.AutoMark, PageIndex: 7}}
+	modelpkg.LibraryRevision.Add(1)
+	m.Update(tickMsg(time.Now()))
+	if s.lists != 2 || !strings.Contains(m.selectedURL(), "page=7") {
+		t.Fatalf("进度未生效: %v %s", s.lists, m.selectedURL())
+	}
 }

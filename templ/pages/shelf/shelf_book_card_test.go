@@ -11,6 +11,7 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/yumenaka/comigo/assets"
+	"github.com/yumenaka/comigo/config"
 	"github.com/yumenaka/comigo/model"
 )
 
@@ -26,7 +27,7 @@ func TestBookCardRendersWailsContextMenuHook(t *testing.T) {
 		PageCount: 1,
 	}
 
-	if err := BookCard(nil, book, marks, 0).Render(context.Background(), &html); err != nil {
+	if err := BookCard(nil, book, marks, 0, 0).Render(context.Background(), &html); err != nil {
 		t.Fatalf("render BookCard: %v", err)
 	}
 	if !strings.Contains(html.String(), "data-wails-book-card") {
@@ -50,7 +51,7 @@ func TestBookCardRendersUnsupportedDeleteSourceType(t *testing.T) {
 		Type:     model.TypeDir,
 	}
 
-	if err := BookCard(nil, book, model.BookMarks{}, 0).Render(context.Background(), &html); err != nil {
+	if err := BookCard(nil, book, model.BookMarks{}, 0, 0).Render(context.Background(), &html); err != nil {
 		t.Fatalf("render BookCard: %v", err)
 	}
 	if !strings.Contains(html.String(), `data-wails-can-delete-source="false"`) {
@@ -88,7 +89,7 @@ func TestMainAreaRendersStoreRescanButton(t *testing.T) {
 		StoreUrl:     storeURL,
 		DisplayName:  "Manga",
 		ChildBookNum: 3,
-	}}, nil).Render(context.Background(), &html); err != nil {
+	}}, nil, shelfIndex{}).Render(context.Background(), &html); err != nil {
 		t.Fatalf("render MainArea: %v", err)
 	}
 	rendered := html.String()
@@ -138,7 +139,7 @@ func TestBookCardCoverLoading(t *testing.T) {
 	book := model.BookInfo{BookID: "cover", Title: "Book", Type: model.TypeZip, RemoteStoreKey: "remote"}
 	for _, index := range []int{0, 11, 12} {
 		var html bytes.Buffer
-		if err := BookCard(nil, book, nil, index).Render(context.Background(), &html); err != nil {
+		if err := BookCard(nil, book, nil, index, 0).Render(context.Background(), &html); err != nil {
 			t.Fatal(err)
 		}
 		output := html.String()
@@ -163,5 +164,25 @@ func TestEPUBUsesComicReadURL(t *testing.T) {
 	book.Type = model.TypeEpub
 	if got := generateReadURL(book, 3); got != want {
 		t.Fatalf("EPUB 阅读链接 %s，期望 %s", got, want)
+	}
+}
+
+// 路径前缀不能让无结果的搜索页面误显示书库配置。
+func TestEmptySearchWithBasePath(t *testing.T) {
+	old := config.CopyCfg()
+	defer config.ReplaceConfig(old)
+	for _, prefix := range []string{"", "/review"} {
+		cfg := config.CopyCfg()
+		cfg.BasePath = prefix
+		config.ReplaceConfig(cfg)
+		c := echo.New().NewContext(httptest.NewRequest(http.MethodGet, prefix+"/search?keyword=missing", nil), httptest.NewRecorder())
+		c.SetPath(prefix + "/search")
+		var html bytes.Buffer
+		if err := MainArea(c, 0, nil, nil, shelfIndex{}).Render(t.Context(), &html); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(html.String(), "search_no_result") || strings.Contains(html.String(), "no_books_library_path_notice") || !shouldShowShelfReturnIcon(c) || getShelfReturnURL(c) != prefix+"/" {
+			t.Fatal(prefix, html.String())
+		}
 	}
 }

@@ -46,5 +46,5 @@ func (s *PageInfos) SortImages(sortBy string) {
 		}
 	}
 	//  Go 1.8 及以上版本的 sort.Slice 函数。简化排序逻辑，无需再实现 Len、Less 和 Swap 方法。
-	sort.Slice(*s, lessFunc)
+	sort.SliceStable(*s, lessFunc)
 }

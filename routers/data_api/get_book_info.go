@@ -16,7 +16,7 @@ func GetParentBook(c echo.Context) error {
 	if childID == "" {
 		return apiresp.BadRequest(c, "missing_param", "not set id param", map[string]string{"param": "id"})
 	}
-	allBooks, err := model.IStore.ListBooks()
+	allBooks, err := model.ListShelfBooks(false)
 	if err != nil {
 		logger.Infof(locale.GetString("log_error_listing_books"), err)
 	}
@@ -26,7 +26,7 @@ func GetParentBook(c echo.Context) error {
 		}
 		for _, id := range bookGroup.ChildBooksID {
 			if id == childID {
-				b, err := model.IStore.GetBook(bookGroup.BookID)
+				b, err := model.GetShelfBook(bookGroup.BookID)
 				if err != nil {
 					return apiresp.Error(c, http.StatusNotFound, "parent_book_not_found", "ParentBookInfo not found", map[string]string{"id": childID})
 				}

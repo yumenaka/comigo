@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/labstack/echo/v4"
+	"github.com/yumenaka/comigo/config"
 	"github.com/yumenaka/comigo/model"
 )
 
@@ -43,6 +44,10 @@ func (s *bookmarkTestStore) ListBooks() ([]*model.Book, error) {
 
 // TestBookmarkValidationStopsMutation 保证失败响应只有一个 JSON，且没有存储副作用。
 func TestBookmarkValidationStopsMutation(t *testing.T) {
+	defer config.ReplaceConfig(config.CopyCfg())
+	cfg := config.CopyCfg()
+	cfg.StoreUrls = []string{t.TempDir()}
+	config.ReplaceConfig(cfg)
 	old := model.IStore
 	defer func() { model.IStore = old }()
 	for _, tc := range []struct{ name, method, query, body, code string }{
@@ -60,7 +65,7 @@ func TestBookmarkValidationStopsMutation(t *testing.T) {
 		{"store valid", "POST", "", `{"type":"user","book_id":"book","page_index":1}`, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s := &bookmarkTestStore{book: &model.Book{BookInfo: model.BookInfo{BookID: "book", PageCount: 1}}}
+			s := &bookmarkTestStore{book: &model.Book{BookInfo: model.BookInfo{BookID: "book", StoreUrl: cfg.StoreUrls[0], PageCount: 1}}}
 			model.IStore = s
 			req := httptest.NewRequest(tc.method, "/api/bookmarks"+tc.query, strings.NewReader(tc.body))
 			req.Header.Set("Content-Type", "application/json")
@@ -88,7 +93,11 @@ func TestBookmarkValidationStopsMutation(t *testing.T) {
 func TestBookmarkViewsDoNotMutateBook(t *testing.T) {
 	old := model.IStore
 	defer func() { model.IStore = old }()
-	book := &model.Book{BookInfo: model.BookInfo{BookID: "book", Type: model.TypePDF}, BookMarks: []model.BookMark{{PageIndex: 1, Type: model.UserMark}}}
+	defer config.ReplaceConfig(config.CopyCfg())
+	c := config.CopyCfg()
+	c.StoreUrls = []string{t.TempDir()}
+	config.ReplaceConfig(c)
+	book := &model.Book{BookInfo: model.BookInfo{BookID: "book", Type: model.TypePDF, StoreUrl: c.StoreUrls[0]}, BookMarks: []model.BookMark{{PageIndex: 1, Type: model.UserMark}}}
 	model.IStore = &bookmarkTestStore{book: book}
 	for _, handler := range []echo.HandlerFunc{GetAllBookmarks, GetReadingHistory} {
 		rec := httptest.NewRecorder()

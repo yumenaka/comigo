@@ -10,13 +10,16 @@ import (
 func TestConfigFileStatus(t *testing.T) {
 	old := CopyCfg()
 	oldProfile := runtimeConfigProfile
-	t.Cleanup(func() { *GetCfg() = old; runtimeConfigProfile = oldProfile })
+	t.Cleanup(func() { ReplaceConfig(old); runtimeConfigProfile = oldProfile })
+	t.Setenv("COMIGO_CONFIG_DIR", "")
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	work := t.TempDir()
 	t.Chdir(work)
-	GetCfg().TemporaryReaderMode = false
-	GetCfg().ConfigFile = ""
+	cfg := old
+	cfg.TemporaryReaderMode = false
+	cfg.ConfigFile = ""
+	ReplaceConfig(cfg)
 	homeConfig := filepath.Join(home, ".config", "comigo", "config.toml")
 	if err := os.MkdirAll(filepath.Dir(homeConfig), 0700); err != nil {
 		t.Fatal(err)
@@ -41,7 +44,8 @@ func TestConfigFileStatus(t *testing.T) {
 			if err := os.WriteFile(tc.path, []byte("Port = 1234"), 0600); err != nil {
 				t.Fatal(err)
 			}
-			GetCfg().ConfigFile = tc.path
+			cfg.ConfigFile = tc.path
+			ReplaceConfig(cfg)
 			if err := status.SetConfigStatus(); err != nil {
 				t.Fatal(err)
 			}
@@ -59,7 +63,8 @@ func TestConfigFileStatus(t *testing.T) {
 			}
 		}
 	}
-	GetCfg().TemporaryReaderMode = true
+	cfg.TemporaryReaderMode = true
+	ReplaceConfig(cfg)
 	if err := status.SetConfigStatus(); err != nil {
 		t.Fatal(err)
 	}

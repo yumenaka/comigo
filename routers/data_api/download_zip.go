@@ -26,7 +26,7 @@ func DownloadZip(c echo.Context) error {
 		if err != nil {
 			return writeRemoteComigoError(c, err)
 		}
-		resp, err := client.GetResponse("/api/download-zip", remoteComigoQuery(c, book.RemoteBookID), nil)
+		resp, err := client.GetResponse(c.Request().Context(), "/api/download-zip", remoteComigoQuery(c, book.RemoteBookID), nil)
 		if err != nil {
 			return writeRemoteComigoError(c, err)
 		}
@@ -48,7 +48,7 @@ func DownloadZip(c echo.Context) error {
 	if book.IsRemote {
 		storeURL = book.RemoteURL
 	}
-	fs, err := vfs.GetOrCreate(storeURL, vfs.Options{Timeout: 30})
+	fs, err := vfs.GetOrCreate(storeURL)
 	if err != nil {
 		return err
 	}

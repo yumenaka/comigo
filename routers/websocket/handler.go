@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
@@ -207,11 +208,16 @@ func broadcastMessage(msg Message, skipClientID string) {
 	}
 }
 
+// writeMessageToClient 为单次写入设置上限，避免停读设备阻塞整个广播循环。
 func writeMessageToClient(client *websocket.Conn, msg Message, context string) {
 	if client == nil {
 		return
 	}
-	if err := client.WriteJSON(msg); err != nil {
+	err := client.SetWriteDeadline(time.Now().Add(time.Second))
+	if err == nil {
+		err = client.WriteJSON(msg)
+	}
+	if err != nil {
 		logger.Infof("%s websocket write error: %v", context, err)
 		closeAndRemoveClient(client)
 	}

@@ -9,12 +9,17 @@ import (
 
 // Html 定义网页布局
 templ Html(c echo.Context, bodyContent templ.Component, insertScripts []string) {
+	@HtmlWithTitle(c, GetBookTitle(c.Param("id")), bodyContent, insertScripts)
+}
+
+// HtmlWithTitle 阅读器已有书名，直接复用以免为页面标题再次取书。
+templ HtmlWithTitle(c echo.Context, title string, bodyContent templ.Component, insertScripts []string) {
 	<!DOCTYPE html>
 	<html lang="en">
 		<head>
 			<meta charset="UTF-8"/>
 			<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-			<title>{ GetBookTitle(c.Param("id")) }</title>
+			<title>{ title }</title>
 			<meta name="keywords" content="Comigo:Manga Reader Online 在线漫画阅读器"/>
 			<meta name="description" content="Simple Manga Reader in Linux，Windows，Mac OS"/>
 			if c != nil && config.StripBasePath(c.Request().URL.Path) == "/reader" && c.QueryParam("static") == "" {

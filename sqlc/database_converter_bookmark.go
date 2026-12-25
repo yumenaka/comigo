@@ -76,22 +76,3 @@ func ToSQLCCreateBookmarkParams(bookID string, bookmark model.BookMark) CreateBo
 		UpdatedAt:   sql.NullTime{Time: updatedAt, Valid: true},
 	}
 }
-
-// ToSQLCUpdateBookmarkParams 将 model.BookMark 转换为 sqlc.UpdateBookmarkParams
-func ToSQLCUpdateBookmarkParams(bookID string, bookmark model.BookMark) UpdateBookmarkParams {
-	resolvedBookID := bookmark.BookID
-	if resolvedBookID == "" {
-		resolvedBookID = bookID
-	}
-	markType := bookmark.Type
-	if markType == "" {
-		markType = model.UserMark
-	}
-	description := sql.NullString{String: bookmark.Description, Valid: bookmark.Description != ""}
-	return UpdateBookmarkParams{
-		Description: description,
-		PageIndex:   int64(bookmark.PageIndex),
-		BookID:      resolvedBookID,
-		Type:        string(markType),
-	}
-}

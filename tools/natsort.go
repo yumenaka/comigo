@@ -1,65 +1,32 @@
 package tools
 
-// 自然字符串排序库： https://github.com/facette/natsort
-import (
-	"regexp"
-	"strconv"
-)
+import "strings"
 
-var chunkifyRegexp = regexp.MustCompile(`(\d+|\D+)`)
-
-func chunkify(s string) []string {
-	return chunkifyRegexp.FindAllString(s, -1)
+// naturalPart 按原来的数字与非数字边界切片，不分配正则匹配结果。
+func naturalPart(s string) (part, rest string, numeric bool) {
+	numeric = s[0] >= '0' && s[0] <= '9'
+	i := 1
+	for i < len(s) && (s[i] >= '0' && s[i] <= '9') == numeric {
+		i++
+	}
+	return s[:i], s[i:], numeric
 }
 
-// Compare returns true if the first string precedes the second one according to natural order
+// Compare 数字先比有效位数再比字面值，不会整数溢出。等值交给稳定排序。
 func Compare(a, b string) bool {
-	chunksA := chunkify(a)
-	chunksB := chunkify(b)
-
-	nChunksA := len(chunksA)
-	nChunksB := len(chunksB)
-
-	for i := range chunksA {
-		if i >= nChunksB {
-			return false
-		}
-
-		aInt, aErr := strconv.Atoi(chunksA[i])
-		bInt, bErr := strconv.Atoi(chunksB[i])
-
-		// If both chunks are numeric, compare them as integers
-		if aErr == nil && bErr == nil {
-			if aInt == bInt {
-				if i == nChunksA-1 {
-					// We reached the last chunk of A, thus B is greater than A
-					return true
-				} else if i == nChunksB-1 {
-					// We reached the last chunk of B, thus A is greater than B
-					return false
-				}
-
-				continue
+	for len(a) > 0 && len(b) > 0 {
+		x, xs, xn := naturalPart(a)
+		y, ys, yn := naturalPart(b)
+		if xn && yn {
+			x, y = strings.TrimLeft(x, "0"), strings.TrimLeft(y, "0")
+			if len(x) != len(y) {
+				return len(x) < len(y)
 			}
-
-			return aInt < bInt
 		}
-
-		// So far both strings are equal, continue to next chunk
-		if chunksA[i] == chunksB[i] {
-			if i == nChunksA-1 {
-				// We reached the last chunk of A, thus B is greater than A
-				return true
-			} else if i == nChunksB-1 {
-				// We reached the last chunk of B, thus A is greater than B
-				return false
-			}
-
-			continue
+		if x != y {
+			return x < y
 		}
-
-		return chunksA[i] < chunksB[i]
+		a, b = xs, ys
 	}
-
-	return false
+	return len(a) < len(b)
 }

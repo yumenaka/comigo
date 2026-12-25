@@ -79,7 +79,6 @@ func wailsWindowTitle() string { return "Comigo " + config.GetVersion() }
 // finishWailsStartupScan 后台扫描，主窗口无需等待整个书库读完。
 func finishWailsStartupScan(window application.Window) {
 	cmd.ScanStore()
-	cmd.SaveMetadata()
 	window.Reload()
 }
 

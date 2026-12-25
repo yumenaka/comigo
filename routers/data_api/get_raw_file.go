@@ -28,7 +28,7 @@ func GetRawFile(c echo.Context) error {
 		if rangeHeader := c.Request().Header.Get("Range"); rangeHeader != "" {
 			headers.Set("Range", rangeHeader)
 		}
-		resp, err := client.GetResponse("/api/raw/"+url.PathEscape(localBook.RemoteBookID)+"/"+url.PathEscape(fileName), nil, headers)
+		resp, err := client.GetResponse(c.Request().Context(), "/api/raw/"+url.PathEscape(localBook.RemoteBookID)+"/"+url.PathEscape(fileName), nil, headers)
 		if err != nil {
 			return rawFileNotFound(c)
 		}
@@ -40,7 +40,7 @@ func GetRawFile(c echo.Context) error {
 		copyRemoteRawHeader(c, resp, "Accept-Ranges")
 		return c.Stream(resp.StatusCode, contentType, resp.Body)
 	}
-	b, err := model.IStore.GetBook(bookID)
+	b, err := model.GetShelfBook(bookID)
 	// 打印文件名
 	if err != nil {
 		return rawFileNotFound(c)
@@ -77,10 +77,7 @@ func openRawBookFile(book *model.Book) (*rawFileResource, error) {
 }
 
 func openRemoteRawBookFile(book *model.Book) (*rawFileResource, error) {
-	vfsInstance, err := vfs.GetOrCreate(book.RemoteURL, vfs.Options{
-		CacheEnabled: false,
-		Timeout:      30,
-	})
+	vfsInstance, err := vfs.GetOrCreate(book.RemoteURL)
 	if err != nil {
 		logger.Infof(locale.GetString("log_remote_store_connect_failed"), book.RemoteURL, err)
 		return nil, err

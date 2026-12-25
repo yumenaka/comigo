@@ -41,7 +41,7 @@ func FlipModeHandler(c echo.Context) error {
 		book = remoteBook
 	} else {
 		var err error
-		book, err = model.IStore.GetBook(bookID)
+		book, err = model.GetShelfBook(bookID)
 		if err != nil {
 			logger.Infof(locale.GetString("log_get_book_error"), err)
 			return renderFlipNotFound(c)
@@ -52,7 +52,7 @@ func FlipModeHandler(c echo.Context) error {
 	}
 	// 纯文字书没有可供漫画阅读器加载的图片，由用户手动打开排版页。
 	if book.Type == model.TypeEpub && len(book.PageInfos) == 0 {
-		return common.RenderHTML(c, common.Html(c, common.TextEPUB(book), nil))
+		return common.RenderHTML(c, common.HtmlWithTitle(c, book.Title, common.TextEPUB(book), nil))
 	}
 	// HTML 单文件书籍直接返回源文件，避免翻页模板包裹后破坏原页面结构和脚本。
 	if book.Type == model.TypeHTML {
@@ -61,35 +61,21 @@ func FlipModeHandler(c echo.Context) error {
 	book = book.CloneForView()
 	book.SortPages(sortBy)
 
+	// 静态模式只改写上面的展示副本。
+	if c.QueryParam("static") != "" {
+		for i, page := range book.PageInfos {
+			book.PageInfos[i].Url = common.GetFileBase64Text(book, page.Name)
+		}
+	}
+
 	// 翻页阅读（先加载共享 WebSocket 模块，再加载页面逻辑）
-	indexHtml := common.Html(
-		c,
-		FlipPage(c, book),
+	indexHtml := common.HtmlWithTitle(c, book.Title, FlipPage(c, book),
 		[]string{
 			"static/js/ws_sync.js",
 			"static/js/flip_modules/pagination_utils.js",
 			"static/js/flip_modules/interaction_utils.js",
 			"static/js/flip.js",
 		})
-	// 静态模式
-	staticMode := c.QueryParam("static") != ""
-	if staticMode {
-		// 静态模式会把图片 URL 改成 base64，继续使用展示副本避免改到同一次渲染外的书籍数据。
-		staticBook := book.CloneForView()
-		// 静态模式下，使用 base64 图片数据
-		for i, image := range staticBook.PageInfos {
-			staticBook.PageInfos[i].Url = common.GetFileBase64Text(book.BookInfo.BookID, image.Name)
-		}
-		indexHtml = common.Html(
-			c,
-			FlipPage(c, staticBook),
-			[]string{
-				"static/js/ws_sync.js",
-				"static/js/flip_modules/pagination_utils.js",
-				"static/js/flip_modules/interaction_utils.js",
-				"static/js/flip.js",
-			})
-	}
 	// 渲染翻页阅读页面
 	return common.RenderHTML(c, indexHtml)
 }

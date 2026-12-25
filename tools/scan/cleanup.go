@@ -66,8 +66,6 @@ var ErrCleanupChanged = errors.New("cleanup preview changed")
 func CleanupInvalidData(token string) (*CleanupPreview, error) {
 	scanMutex.Lock()
 	defer scanMutex.Unlock()
-	scanFailureCacheMu.Lock()
-	defer scanFailureCacheMu.Unlock()
 	plan, err := collectCleanup()
 	if err != nil {
 		return nil, err

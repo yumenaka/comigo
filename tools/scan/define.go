@@ -1,13 +1,10 @@
 package scan
 
 import (
-	"path"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
-
-	"github.com/yumenaka/comigo/tools/vfs"
 )
 
 type ConfigInterface interface {
@@ -24,28 +21,11 @@ type ConfigInterface interface {
 
 var cfg ConfigInterface
 
-// scanMutex 串行化扫描，保护扫描期间共享的 cfg 与 currentFS。
+// scanMutex 串行化扫描与清理，保护本轮配置和失败记录。
 var scanMutex sync.Mutex
 
-// currentFS 当前使用的文件系统实例（扫描期间有效）
-var currentFS vfs.FileSystem
-
-func InitConfig(c ConfigInterface) {
-	cfg = c
-}
-
-// SetCurrentFS 设置当前扫描使用的文件系统
-func SetCurrentFS(fs vfs.FileSystem) {
-	currentFS = fs
-}
-
-// getBaseName 根据文件系统类型获取路径的基本名称
-func getBaseName(p string) string {
-	if currentFS != nil && currentFS.IsRemote() {
-		return path.Base(p)
-	}
-	return filepath.Base(p)
-}
+// InitConfig 设置当前扫描使用的配置。
+func InitConfig(c ConfigInterface) { cfg = c }
 
 // IsSupportMedia 判断文件是否需要展示
 func IsSupportMedia(checkPath string) bool {

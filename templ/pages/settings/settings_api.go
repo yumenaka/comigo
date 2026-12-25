@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/a-h/templ"
 	"github.com/labstack/echo/v4"
@@ -24,41 +23,19 @@ import (
 	"github.com/yumenaka/comigo/tools/sse_hub"
 )
 
-func reloadHintForStringConfig(name string) (saveSuccessHint bool, reason string) {
+// reloadHint 统一标量配置的保存提示与刷新原因。
+func reloadHint(name string) (bool, string) {
 	switch name {
-	case "Host", "BasePath":
-		return true, sse_hub.UISuggestReasonServerConfig
-	default:
-		return false, ""
-	}
-}
-
-func reloadHintForBoolConfig(name string) (saveSuccessHint bool, reason string) {
-	switch name {
-	case "DisableLAN":
+	case "Host", "BasePath", "DisableLAN", "Timeout":
 		return true, sse_hub.UISuggestReasonServerConfig
 	case "Debug":
 		return true, sse_hub.UISuggestReasonDebugToggle
 	case "EnablePlugin":
 		return true, sse_hub.UISuggestReasonPluginsChanged
-	default:
-		return false, ""
-	}
-}
-
-func reloadHintForNumberConfig(name string) (saveSuccessHint bool, reason string) {
-	switch name {
-	case "Port":
-		// 端口变更由前端自行跳转，不再弹刷新确认。
+	case "Port", "AutoRescanIntervalMinutes":
 		return true, ""
-	case "Timeout":
-		return true, sse_hub.UISuggestReasonServerConfig
-	case "AutoRescanIntervalMinutes":
-		// 自动重扫仅调整调度器，不需要整页刷新。
-		return true, ""
-	default:
-		return false, ""
 	}
+	return false, ""
 }
 
 func renderArrayConfigComponent(configName string, values []string) templ.Component {
@@ -84,41 +61,6 @@ func jsonBadRequest(err error) error {
 	return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("%s: %v", locale.GetString("err_invalid_json_request"), err))
 }
 
-func validateStringConfigName(name string) error {
-	switch name {
-	case "CacheDir", "Host", "BasePath", "ZipFileTextEncoding":
-		return nil
-	default:
-		return errors.New("string config is not editable: " + name)
-	}
-}
-
-func validateBoolConfigName(name string) error {
-	switch name {
-	case "DisableLAN", "OpenBrowser", "EnableUpload", "Debug", "UseCache", "ClearCacheExit", "LogToFile", "EnablePlugin":
-		return nil
-	default:
-		return errors.New("bool config is not editable: " + name)
-	}
-}
-
-func validateNumberConfig(name string, value int) error {
-	minValue, maxValue := 0, 65535
-	switch name {
-	case "TimeoutLimitForScan":
-		minValue, maxValue = 1, 3600
-	case "MaxScanDepth":
-		minValue = -1
-	case "AutoRescanIntervalMinutes", "Port", "Timeout", "MinImageNum":
-	default:
-		return errors.New("number config is not editable: " + name)
-	}
-	if value < minValue || value > maxValue {
-		return fmt.Errorf("%s must be between %d and %d", name, minValue, maxValue)
-	}
-	return nil
-}
-
 func validateArrayConfigName(name string) error {
 	switch name {
 	case "StoreUrls", "ExcludePath", "SupportMediaType", "SupportFileType":
@@ -140,203 +82,80 @@ func changeSettings(edit func(*config.Config) error) (config.Config, error) {
 
 // changeConfigAndApply 保存成功后才执行重扫、重启等副作用。
 func changeConfigAndApply(edit func(*config.Config) error) error {
-	old, err := changeSettings(edit)
-	if err != nil {
-		return err
-	}
-	beforeConfigUpdate(old, config.GetCfg())
-	return nil
-}
-
-// -------------------------
-// 各类配置的更新 PageHandler
-// -------------------------
-
-// updateStringConfigFromJSON 从 JSON 请求中更新字符串配置的通用逻辑
-func updateStringConfigFromJSON(c echo.Context) (string, string, error) {
-	// 解析 JSON 请求体
-	var request struct {
-		Name  string  `json:"name"`
-		Value *string `json:"value"`
-	}
-	if err := c.Bind(&request); err != nil {
-		return "", "", fmt.Errorf("invalid JSON request: %v", err)
-	}
-
-	if request.Value == nil {
-		return "", "", errors.New("value is required")
-	}
-
-	request.Name = c.Param("name")
-
-	if request.Name == "" {
-		return "", "", errors.New("name is required")
-	}
-	if err := validateStringConfigName(request.Name); err != nil {
-		return "", "", err
-	}
-
-	logger.Infof(locale.GetString("log_update_config"), request.Name)
-
-	if err := changeConfigAndApply(func(next *config.Config) error { return next.SetConfigValue(request.Name, *request.Value) }); err != nil {
-		return "", "", err
-	}
-	if request.Name == "CacheDir" {
-		return request.Name, config.GetCfg().CacheDir, nil
-	}
-	return request.Name, *request.Value, nil
-}
-
-// UpdateStringConfigHandler 处理 String 类型的 JSON API
-func UpdateStringConfigHandler(c echo.Context) error {
-	if err := ensureWritableConfig(); err != nil {
-		return err
-	}
-	// 调用通用逻辑更新配置
-	name, newValue, err := updateStringConfigFromJSON(c)
-	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
-	}
-
-	// 判断是否需要显示保存成功提示并刷新页面
-	saveSuccessHint, reloadReason := reloadHintForStringConfig(name)
-	if reloadReason != "" {
-		sse_hub.BroadcastUISuggestReload(reloadReason)
-	}
-
-	return c.JSON(http.StatusOK, map[string]interface{}{
-		"value":           newValue,
-		"saveSuccessHint": saveSuccessHint,
+	var saved *config.Config
+	old, err := changeSettings(func(next *config.Config) error {
+		saved = next
+		return edit(next)
 	})
+	if err == nil {
+		// 只比较本次提交的两个快照，不把其他请求的变化算进来。
+		beforeConfigUpdate(old, saved)
+	}
+	return err
 }
 
-// updateBoolConfigFromJSON 从 JSON 请求中更新布尔配置的通用逻辑
-func updateBoolConfigFromJSON(c echo.Context) (string, bool, error) {
-	// 解析 JSON 请求体
-	var request struct {
-		Name  string `json:"name"`
-		Value *bool  `json:"value"`
+// bindValue 按字段类型解析，区分缺失字段、false 和零。
+func bindValue[T string | bool | int](c echo.Context) (any, error) {
+	var req struct {
+		Value *T `json:"value"`
 	}
-	if err := c.Bind(&request); err != nil {
-		return "", false, fmt.Errorf("invalid JSON request: %v", err)
+	if err := c.Bind(&req); err != nil {
+		return nil, jsonBadRequest(err)
 	}
-
-	if request.Value == nil {
-		return "", false, errors.New("value is required")
+	if req.Value == nil {
+		return nil, echo.NewHTTPError(http.StatusBadRequest, "value is required")
 	}
-
-	request.Name = c.Param("name")
-
-	if request.Name == "" {
-		return "", false, errors.New("name is required")
-	}
-	if err := validateBoolConfigName(request.Name); err != nil {
-		return "", false, err
-	}
-
-	// 将 bool 转换为 string
-	newValue := strconv.FormatBool(*request.Value)
-
-	logger.Infof(locale.GetString("log_update_config"), request.Name)
-
-	if err := changeConfigAndApply(func(next *config.Config) error { return next.SetConfigValue(request.Name, newValue) }); err != nil {
-		return "", false, err
-	}
-	return request.Name, *request.Value, nil
+	return *req.Value, nil
 }
 
-// UpdateBoolConfigHandler 处理 Bool 类型的 JSON API
-func UpdateBoolConfigHandler(c echo.Context) error {
+// UpdateValueConfigHandler 字段白名单同时决定类型和范围。
+func UpdateValueConfigHandler(c echo.Context) error {
 	if err := ensureWritableConfig(); err != nil {
 		return err
 	}
-
-	name, boolVal, err := updateBoolConfigFromJSON(c)
+	name := c.Param("name")
+	var value any
+	var err error
+	minValue, maxValue := 0, 65535
+	switch name {
+	case "CacheDir", "Host", "BasePath", "ZipFileTextEncoding":
+		value, err = bindValue[string](c)
+	case "DisableLAN", "OpenBrowser", "EnableUpload", "Debug", "UseCache", "ClearCacheExit", "LogToFile", "EnablePlugin":
+		value, err = bindValue[bool](c)
+	case "TimeoutLimitForScan", "MaxScanDepth", "AutoRescanIntervalMinutes", "Port", "Timeout", "MinImageNum":
+		if name == "TimeoutLimitForScan" {
+			minValue, maxValue = 1, 3600
+		} else if name == "MaxScanDepth" {
+			minValue = -1
+		}
+		value, err = bindValue[int](c)
+	default:
+		return echo.ErrNotFound
+	}
 	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+		return err
 	}
-
-	// 判断是否需要显示保存成功提示并刷新页面
-	saveSuccessHint, reloadReason := reloadHintForBoolConfig(name)
-	if reloadReason != "" {
-		sse_hub.BroadcastUISuggestReload(reloadReason)
+	if n, ok := value.(int); ok && (n < minValue || n > maxValue) {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("%s must be between %d and %d", name, minValue, maxValue))
 	}
-
-	return c.JSON(http.StatusOK, map[string]interface{}{
-		"value":           boolVal,
-		"saveSuccessHint": saveSuccessHint,
+	logger.Infof(locale.GetString("log_update_config"), name)
+	err = changeConfigAndApply(func(next *config.Config) error {
+		if err := next.SetConfigValue(name, fmt.Sprint(value)); err != nil {
+			return err
+		}
+		if name == "CacheDir" {
+			value = next.CacheDir
+		}
+		return nil
 	})
-}
-
-// updateNumberConfigFromJSON 从 JSON 请求中更新数字配置的通用逻辑
-func updateNumberConfigFromJSON(c echo.Context) (string, int, *config.Config, error) {
-	// 解析 JSON 请求体
-	var request struct {
-		Name  string `json:"name"`
-		Value *int   `json:"value"`
-	}
-	if err := c.Bind(&request); err != nil {
-		return "", 0, nil, fmt.Errorf("invalid JSON request: %v", err)
-	}
-
-	if request.Value == nil {
-		return "", 0, nil, errors.New("value is required")
-	}
-
-	request.Name = c.Param("name")
-
-	if request.Name == "" {
-		return "", 0, nil, errors.New("name is required")
-	}
-	if err := validateNumberConfig(request.Name, *request.Value); err != nil {
-		return "", 0, nil, err
-	}
-
-	// 将 int 转换为 string
-	newValue := strconv.Itoa(*request.Value)
-
-	logger.Infof(locale.GetString("log_update_config"), request.Name)
-
-	oldConfig, err := changeSettings(func(next *config.Config) error { return next.SetConfigValue(request.Name, newValue) })
-	if err != nil {
-		return "", 0, nil, err
-	}
-	return request.Name, *request.Value, &oldConfig, nil
-}
-
-// UpdateNumberConfigHandler 处理 Number 类型的配置
-func UpdateNumberConfigHandler(c echo.Context) error {
-	if err := ensureWritableConfig(); err != nil {
-		return err
-	}
-	// 调用通用逻辑更新配置
-	name, intVal, oldConfig, err := updateNumberConfigFromJSON(c)
 	if err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
 	}
-	// 根据配置的变化，做相应操作。比如打开浏览器,重新扫描等
-	if name == "Port" {
-		go func() {
-			// 延迟1秒执行
-			time.Sleep(1 * time.Second)
-			beforeConfigUpdate(*oldConfig, config.GetCfg())
-		}()
-	} else {
-		beforeConfigUpdate(*oldConfig, config.GetCfg())
+	hint, reason := reloadHint(name)
+	if reason != "" {
+		sse_hub.BroadcastUISuggestReload(reason)
 	}
-
-	// 判断是否需要显示保存成功提示并刷新页面
-	saveSuccessHint, reloadReason := reloadHintForNumberConfig(name)
-	if reloadReason != "" {
-		sse_hub.BroadcastUISuggestReload(reloadReason)
-	}
-
-	// 构建响应
-	response := map[string]interface{}{
-		"value":           intVal,
-		"saveSuccessHint": saveSuccessHint,
-	}
-	return c.JSON(http.StatusOK, response)
+	return c.JSON(http.StatusOK, echo.Map{"value": value, "saveSuccessHint": hint})
 }
 
 // updateLoginSettingsFromJSON 从 JSON 请求中更新登录设置的通用逻辑
@@ -801,8 +620,6 @@ func rescanOneStore(c echo.Context, storeUrl string) error {
 		return storeOperationError(err, "err_rescan_store_failed")
 	}
 
-	// 扫描只会发现现存书籍，缺失的旧记录需要在保存和统计前主动清理。
-	model.ClearBookNotExist()
 	model.GenerateBookGroup()
 
 	afterCount := getStoreRealBookCount(storeUrl)
@@ -836,10 +653,6 @@ func rescanAllStores(c echo.Context) error {
 		logger.Infof(locale.GetString("log_failed_to_scan_store_path"), err)
 		return storeOperationError(err, "err_rescan_store_failed")
 	}
-
-	// 扫描结束后清理已经消失的书籍，才能保存并统计真实减少数量。
-	model.ClearBookNotExist()
-	model.GenerateBookGroup()
 
 	afterCount := model.GetAllBooksNumber()
 	newBooksCount, removedBooksCount := rescanBookDelta(beforeCount, afterCount)
@@ -886,7 +699,7 @@ func rescanBookDeltaMessage(newBooksCount, removedBooksCount int) string {
 // getStoreRealBookCount 统计单个书库的实际书籍数量，不包含自动生成的书组。
 func getStoreRealBookCount(storeUrl string) int {
 	targetKey := storeBookCountKey(storeUrl)
-	allBooks, err := model.IStore.ListBooks()
+	allBooks, err := model.ListBookIndex(false)
 	if err != nil {
 		logger.Infof(locale.GetString("log_error_listing_books"), err)
 		return 0
@@ -925,7 +738,7 @@ func DeleteStoreHandler(c echo.Context) error {
 	}
 
 	// 遍历所有书籍，删除属于该书库的书籍
-	allBooks, err := model.IStore.ListBooks()
+	allBooks, err := model.ListBookIndex(false)
 	if err != nil {
 		logger.Infof(locale.GetString("log_error_listing_books"), err)
 		return echo.NewHTTPError(http.StatusInternalServerError, locale.GetString("err_delete_store_failed"))
@@ -971,20 +784,4 @@ func DeleteStoreHandler(c echo.Context) error {
 		"html":    htmlString,
 		"message": locale.GetString("delete_store_success"),
 	})
-}
-
-// UpdateValueConfigHandler 按配置名路由到已有校验与副作用处理，不再按数据类型暴露三个动作 API。
-func UpdateValueConfigHandler(c echo.Context) error {
-	name := c.Param("name")
-	if validateStringConfigName(name) == nil {
-		return UpdateStringConfigHandler(c)
-	}
-	if validateBoolConfigName(name) == nil {
-		return UpdateBoolConfigHandler(c)
-	}
-	switch name {
-	case "TimeoutLimitForScan", "AutoRescanIntervalMinutes", "Port", "Timeout", "MaxScanDepth", "MinImageNum":
-		return UpdateNumberConfigHandler(c)
-	}
-	return echo.ErrNotFound
 }

@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/yumenaka/comigo/assets/locale"
@@ -19,7 +18,30 @@ import (
 
 const scanFailureCacheFileName = "scan_failures.json"
 
-var scanFailureCacheMu sync.Mutex
+// scanFailures 生命周期限于一次持有 scanMutex 的扫描，读取失败时禁止覆盖已有记录。
+type scanFailures struct {
+	records scanFailureCache
+	dirty   bool
+}
+
+// readFailures 一次读取本轮所有压缩包的失败记录。
+func readFailures() *scanFailures {
+	records, err := loadScanFailureCache()
+	if err != nil {
+		logger.Infof(locale.GetString("log_scan_failure_cache_load_failed"), err)
+		return &scanFailures{}
+	}
+	return &scanFailures{records: records}
+}
+
+// flush 即使扫描提前结束，也保存已确认的变化。
+func (f *scanFailures) flush() {
+	if f.dirty {
+		if err := saveScanFailureCache(f.records); err != nil {
+			logger.Infof(locale.GetString("log_scan_failure_cache_save_failed"), err)
+		}
+	}
+}
 
 // ScanFailureRecord 与数据库共用扫描失败记录结构。
 type ScanFailureRecord = model.ScanFailureRecord
@@ -41,14 +63,7 @@ func isArchiveScanFailureTarget(filePath string) bool {
 }
 
 func scanFailureRecordKey(storeURL, filePath string, isRemote bool) string {
-	return tools.Md5string(storeURL + "\x00" + filePath + "\x00" + boolString(isRemote))
-}
-
-func boolString(v bool) string {
-	if v {
-		return "true"
-	}
-	return "false"
+	return tools.Md5string(storeURL + "\x00" + filePath + "\x00" + strconv.FormatBool(isRemote))
 }
 
 func scanFailureCachePath() (string, error) {
@@ -112,21 +127,12 @@ func saveScanFailureCache(cache scanFailureCache) error {
 	return os.WriteFile(cachePath, data, 0o644)
 }
 
-func shouldSkipFailedArchiveFile(storeURL, filePath string, size int64, modTime time.Time, isRemote bool) bool {
-	if !isArchiveScanFailureTarget(filePath) {
+// skip 文件指纹和版本均未变化才跳过。
+func (f *scanFailures) skip(storeURL, filePath string, size int64, modTime time.Time, isRemote bool) bool {
+	if len(f.records) == 0 || !isArchiveScanFailureTarget(filePath) {
 		return false
 	}
-
-	scanFailureCacheMu.Lock()
-	defer scanFailureCacheMu.Unlock()
-
-	cache, err := loadScanFailureCache()
-	if err != nil {
-		logger.Infof(locale.GetString("log_scan_failure_cache_load_failed"), err)
-		return false
-	}
-
-	record, ok := cache[scanFailureRecordKey(storeURL, filePath, isRemote)]
+	record, ok := f.records[scanFailureRecordKey(storeURL, filePath, isRemote)]
 	if !ok {
 		return false
 	}
@@ -177,21 +183,13 @@ func parseSemanticVersion(version string) (major int, minor int, patch int, ok b
 	return values[0], values[1], values[2], true
 }
 
-func recordArchiveScanFailure(storeURL, filePath string, size int64, modTime time.Time, isRemote bool, scanErr error) {
-	if scanErr == nil || !isArchiveScanFailureTarget(filePath) {
+// record 记录无法解析的归档，读取失败的缓存不允许写回。
+func (f *scanFailures) record(storeURL, filePath string, size int64, modTime time.Time, isRemote bool, scanErr error) {
+	if f.records == nil || !isArchiveScanFailureTarget(filePath) {
 		return
 	}
-
-	scanFailureCacheMu.Lock()
-	defer scanFailureCacheMu.Unlock()
-
-	cache, err := loadScanFailureCache()
-	if err != nil {
-		logger.Infof(locale.GetString("log_scan_failure_cache_load_failed"), err)
-		return
-	}
-
-	cache[scanFailureRecordKey(storeURL, filePath, isRemote)] = ScanFailureRecord{
+	f.dirty = true
+	f.records[scanFailureRecordKey(storeURL, filePath, isRemote)] = ScanFailureRecord{
 		StoreURL:         storeURL,
 		FilePath:         filePath,
 		FileSize:         size,
@@ -202,33 +200,17 @@ func recordArchiveScanFailure(storeURL, filePath string, size int64, modTime tim
 		IsRemote:         isRemote,
 	}
 
-	if err := saveScanFailureCache(cache); err != nil {
-		logger.Infof(locale.GetString("log_scan_failure_cache_save_failed"), err)
-		return
-	}
 	logger.Infof(locale.GetString("log_scan_failure_cache_recorded"), filePath, scanErr)
 }
 
-func clearArchiveScanFailure(storeURL, filePath string, isRemote bool) {
-	if !isArchiveScanFailureTarget(filePath) {
+// clear 已成功解析时清除旧的失败记录。
+func (f *scanFailures) clear(storeURL, filePath string, isRemote bool) {
+	if len(f.records) == 0 {
 		return
 	}
-
-	scanFailureCacheMu.Lock()
-	defer scanFailureCacheMu.Unlock()
-
-	cache, err := loadScanFailureCache()
-	if err != nil {
-		logger.Infof(locale.GetString("log_scan_failure_cache_load_failed"), err)
-		return
-	}
-
 	key := scanFailureRecordKey(storeURL, filePath, isRemote)
-	if _, ok := cache[key]; !ok {
-		return
-	}
-	delete(cache, key)
-	if err := saveScanFailureCache(cache); err != nil {
-		logger.Infof(locale.GetString("log_scan_failure_cache_save_failed"), err)
+	if _, ok := f.records[key]; ok {
+		delete(f.records, key)
+		f.dirty = true
 	}
 }

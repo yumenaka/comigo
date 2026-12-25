@@ -3,6 +3,7 @@ package service
 import (
 	"encoding/json"
 	"slices"
+	"time"
 
 	"github.com/yumenaka/comigo/assets/locale"
 	"github.com/yumenaka/comigo/config"
@@ -82,8 +83,12 @@ func ApplyConfigChange(oldConfig config.Config, newConfig *config.Config, restar
 	logAction(action)
 
 	if restartSignal != nil && action.ReStartWebServer {
-		restartSignal <- "restart_web_server"
-		// HTTP 请求不能等待重启完成，否则 Shutdown 会等待这个尚未返回的请求。
+		// 端口变更给当前 HTTP 响应留出时间，只延迟已经确定的重启信号。
+		if oldConfig.Port != newConfig.Port {
+			time.AfterFunc(time.Second, func() { restartSignal <- "restart_web_server" })
+		} else {
+			restartSignal <- "restart_web_server"
+		}
 	}
 	if restartSignal != nil && action.StartTailscale {
 		restartSignal <- "start_tailscale"

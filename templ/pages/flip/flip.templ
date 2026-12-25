@@ -11,17 +11,18 @@ import (
 // FlipPage 定义 BodyHTML
 templ FlipPage(c echo.Context, book *model.Book) {
 	@common.Toast()
+	{{ nav := common.ReaderNavigation(book) }}
 	@InsertData(book, tools.GetServerInfo(
 		tools.ServerInfoParams{
 			Cfg:            config.GetCfg(),
 			Version:        config.GetVersion(),
-			AllBooksNumber: model.GetAllBooksNumber(),
+			AllBooksNumber: nav.Count,
 			ClientIP:       c.RealIP(),
 		}))
 	if book != nil {
 		@common.Header(
-			common.HeaderBackSortLeft(common.GetReturnUrl(book.BookInfo.BookID)),
-			common.HeaderQuickJumpTitleRemote(common.GetBookTitle(book.BookInfo.BookID), book.BookInfo.BookID, common.QuickJumpBarBooks(book), book.BookInfo.IsRemote),
+			common.HeaderBackSortLeft(nav.ReturnURL),
+			common.HeaderQuickJumpTitleRemote(book.Title, book.BookInfo.BookID, nav.Siblings, book.BookInfo.IsRemote),
 			common.HeaderDefaultRight(),
 		)
 		@MainArea(book)
@@ -35,7 +36,7 @@ templ FlipPage(c echo.Context, book *model.Book) {
 		x-text="$store.global.nowPageNum+'/'+$store.global.allPageNum"
 	></div>
 	if book != nil {
-		@common.Drawer(c, book, nil, FlipDrawerSlot(c, book), true, common.GetReturnUrl(book.BookInfo.BookID))
+		@common.Drawer(c, book, nil, FlipDrawerSlot(c, book), true, nav.ReturnURL)
 	} else {
 		@common.Drawer(c, book, nil, FlipDrawerSlot(c, book), true, "/")
 	}

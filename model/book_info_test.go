@@ -1,87 +1,18 @@
 package model
 
 import (
-	"errors"
 	"strings"
 	"testing"
 	"time"
 )
 
-type bookInfoTestStore struct {
-	books     []*Book
-	bookMarks map[string]BookMarks
-	listCalls int
-}
-
-func (s *bookInfoTestStore) StoreBook(b *Book) error {
-	s.books = append(s.books, b)
-	return nil
-}
-
-func (s *bookInfoTestStore) GetBook(id string) (*Book, error) {
-	for _, book := range s.books {
-		if book.BookID == id {
-			return book, nil
-		}
-	}
-	return nil, errors.New("book not found")
-}
-
-func (s *bookInfoTestStore) DeleteBook(id string) error { return nil }
-
-func (s *bookInfoTestStore) ListBooks() ([]*Book, error) {
-	s.listCalls++
-	return s.books, nil
-}
-
-func (s *bookInfoTestStore) GenerateBookGroup() error { return nil }
-
-func (s *bookInfoTestStore) StoreBookMark(mark *BookMark) error { return nil }
-
-func (s *bookInfoTestStore) GetBookMarks(bookID string) (*BookMarks, error) {
-	if marks, ok := s.bookMarks[bookID]; ok {
-		return &marks, nil
-	}
-	bookMarks := BookMarks{}
-	return &bookMarks, nil
-}
-
-func (s *bookInfoTestStore) DeleteBookMark(bookID string, markType MarkType, pageIndex int) error {
-	return nil
-}
-
-func withBookInfoTestStore(t *testing.T, store *bookInfoTestStore) {
-	t.Helper()
-	originalStore := IStore
-	IStore = store
-	t.Cleanup(func() {
-		IStore = originalStore
-	})
-}
-
 // 验证按最近阅读排序时，没有阅读记录的书籍会回退到修改时间。
 func TestSortBooksByLastReadFallsBackToModifiedTime(t *testing.T) {
-	store := &bookInfoTestStore{
-		bookMarks: map[string]BookMarks{
-			"read-old": {{
-				Type:      AutoMark,
-				BookID:    "read-old",
-				UpdatedAt: time.Unix(1700000200, 0),
-			}},
-			"read-new": {{
-				Type:      AutoMark,
-				BookID:    "read-new",
-				UpdatedAt: time.Unix(1700000300, 0),
-			}},
-			"user-only": {{
-				Type:      UserMark,
-				BookID:    "user-only",
-				UpdatedAt: time.Unix(1700000400, 0),
-			}},
-		},
+	progress := []*Book{
+		{BookInfo: BookInfo{BookID: "read-old"}, BookMarks: BookMarks{{Type: AutoMark, UpdatedAt: time.Unix(1700000200, 0)}}},
+		{BookInfo: BookInfo{BookID: "read-new"}, BookMarks: BookMarks{{Type: AutoMark, UpdatedAt: time.Unix(1700000300, 0)}}},
+		{BookInfo: BookInfo{BookID: "user-only"}, BookMarks: BookMarks{{Type: UserMark, UpdatedAt: time.Unix(1700000400, 0)}}},
 	}
-	withBookInfoTestStore(t, store)
-
 	books := BookInfos{
 		{BookID: "unread-old", Title: "unread-old", Modified: time.Unix(1700000100, 0)},
 		{BookID: "read-old", Title: "read-old", Modified: time.Unix(1700000500, 0)},
@@ -90,7 +21,7 @@ func TestSortBooksByLastReadFallsBackToModifiedTime(t *testing.T) {
 		{BookID: "unread-new", Title: "unread-new", Modified: time.Unix(1700000600, 0)},
 	}
 
-	books.SortBooks("last_read")
+	books.SortBooks("last_read", progress...)
 
 	got := make([]string, 0, len(books))
 	for _, book := range books {

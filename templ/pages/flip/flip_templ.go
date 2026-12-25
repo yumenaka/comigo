@@ -39,11 +39,12 @@ func FlipPage(c echo.Context, book *model.Book) templ.Component {
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
+		nav := common.ReaderNavigation(book)
 		templ_7745c5c3_Err = InsertData(book, tools.GetServerInfo(
 			tools.ServerInfoParams{
 				Cfg:            config.GetCfg(),
 				Version:        config.GetVersion(),
-				AllBooksNumber: model.GetAllBooksNumber(),
+				AllBooksNumber: nav.Count,
 				ClientIP:       c.RealIP(),
 			})).Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
@@ -51,8 +52,8 @@ func FlipPage(c echo.Context, book *model.Book) templ.Component {
 		}
 		if book != nil {
 			templ_7745c5c3_Err = common.Header(
-				common.HeaderBackSortLeft(common.GetReturnUrl(book.BookInfo.BookID)),
-				common.HeaderQuickJumpTitleRemote(common.GetBookTitle(book.BookInfo.BookID), book.BookInfo.BookID, common.QuickJumpBarBooks(book), book.BookInfo.IsRemote),
+				common.HeaderBackSortLeft(nav.ReturnURL),
+				common.HeaderQuickJumpTitleRemote(book.Title, book.BookInfo.BookID, nav.Siblings, book.BookInfo.IsRemote),
 				common.HeaderDefaultRight(),
 			).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
@@ -76,7 +77,7 @@ func FlipPage(c echo.Context, book *model.Book) templ.Component {
 			return templ_7745c5c3_Err
 		}
 		if book != nil {
-			templ_7745c5c3_Err = common.Drawer(c, book, nil, FlipDrawerSlot(c, book), true, common.GetReturnUrl(book.BookInfo.BookID)).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = common.Drawer(c, book, nil, FlipDrawerSlot(c, book), true, nav.ReturnURL).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

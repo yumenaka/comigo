@@ -45,7 +45,7 @@ func shouldRenderScrollPage(loadMode string, pageIndex int, pageLimit int, key i
 // tips：使用 alpine.js 的 x-init 和 fetch API 来加载 HTML 内容
 // tips： Alpine.js 动态CSS，只支持内联写法
 // min-h-16 是为了图片未加载时，图片高度为0，导致页面不美观。极端设置下会导致图片变形。  text-center：居中 alert文字，因为需要等待css加载，所以现在没设置alt文字。
-templ MainArea(c echo.Context, book *model.Book, loadMode string, pagedIndex int, pageLimit int) {
+templ MainArea(c echo.Context, book *model.Book, loadMode string, pagedIndex int, pageLimit int, siblings *model.BookInfos) {
 	<div
 		id="ScrollMainArea"
 		x-data="{
@@ -107,7 +107,7 @@ templ MainArea(c echo.Context, book *model.Book, loadMode string, pagedIndex int
 								x-data={ ImageXData(image.Url) }
 								class="w-full manga_image min-h-16 text-center select-none"
 								draggable="false"
-								src={ templ.SafeURL(common.GetFileBase64Text(book.BookInfo.BookID, image.Name)) }
+								src={ templ.SafeURL(common.GetFileBase64Text(book, image.Name)) }
 								@load="isDoublePage=$event.target.naturalWidth > $event.target.naturalHeight;"
 								:style="{ width: $store.global.isLandscape?($store.scroll.widthUseFixedValue? (isDoublePage ? $store.scroll.doublePageWidth_PX +'px': $store.scroll.singlePageWidth_PX +'px'): (isDoublePage ? $store.scroll.doublePageWidth_Percent + '%':$store.scroll.singlePageWidth_Percent + '%')): $store.scroll.portraitWidthPercent+'%', maxWidth: '100%'}"
 							/>
@@ -123,7 +123,7 @@ templ MainArea(c echo.Context, book *model.Book, loadMode string, pagedIndex int
 			@ScrollPagination(book, pagedIndex, pageLimit)
 		}
 		if c != nil && c.QueryParam("static") == "" {
-			@ScrollBookSwitch(common.NewBookSwitchView(book.BookInfo.BookID, common.QuickJumpBarBooks(book)))
+			@ScrollBookSwitch(common.NewBookSwitchView(book.BookInfo.BookID, siblings))
 		}
 	</div>
 	<button id="BackTopButton" style="display: none" class="panel-control fixed flex items-center justify-center w-10 h-10 text-white bg-blue-500 rounded-full shadow-lg bottom-4 right-4">

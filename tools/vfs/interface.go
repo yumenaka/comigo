@@ -22,6 +22,9 @@ type FileSystem interface {
 	// ReadFile 读取整个文件内容
 	ReadFile(path string) ([]byte, error)
 
+	// GetBasePath 返回文件系统内的扫描起点。
+	GetBasePath() string
+
 	// BaseURL 返回文件系统的基础URL或路径
 	BaseURL() string
 

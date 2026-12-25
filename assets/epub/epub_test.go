@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/xml"
+	"errors"
+	"io"
 	"strings"
 	"testing"
 )
@@ -16,8 +18,8 @@ func TestGenerateEscapesMetadataAndSanitizesImageNames(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	images := []ImageFile{{Name: "001 & cover.png", Data: imageData}}
-	bookData := CreateBookData("book&1", "A & B EPUB", "Tom & Jerry", images)
+	bookData := CreateBookData("book&1", "A & B EPUB", "Tom & Jerry")
+	read := func(int) (string, []byte, error) { return "001 & cover.png", imageData, nil }
 
 	generator, err := NewGenerator()
 	if err != nil {
@@ -25,7 +27,7 @@ func TestGenerateEscapesMetadataAndSanitizesImageNames(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	if err := generator.Generate(&buf, bookData, images); err != nil {
+	if err := generator.Generate(&buf, bookData, 1, read); err != nil {
 		t.Fatal(err)
 	}
 
@@ -73,3 +75,36 @@ func readZipFile(t *testing.T, reader *zip.Reader, name string) []byte {
 	t.Fatalf("zip file not found: %s", name)
 	return nil
 }
+
+// 验证逐页写入、缺页中止及 ZIP 最后一次刷盘失败均能传给调用者。
+func TestGenerateStreamErrors(t *testing.T) {
+	g, err := NewGenerator()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	book := CreateBookData("id", "book", "author")
+	read := func(i int) (string, []byte, error) {
+		if i == 1 {
+			if buf.Len() == 0 {
+				t.Fatal("没有逐页写入")
+			}
+			return "bad.jpg", nil, io.ErrUnexpectedEOF
+		}
+		return "cover.jpg", make([]byte, 8192), nil
+	}
+	if err := g.Generate(&buf, book, 3, read); !errors.Is(err, io.ErrUnexpectedEOF) || !strings.Contains(err.Error(), "page 2") {
+		t.Fatal(err)
+	}
+	if _, err := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len())); err == nil {
+		t.Fatal("缺页文件仍有完整目录")
+	}
+	if err := g.Generate(failedOutput{}, book, 1, func(int) (string, []byte, error) { return "1.jpg", []byte{1}, nil }); !errors.Is(err, io.ErrClosedPipe) {
+		t.Fatal(err)
+	}
+}
+
+type failedOutput struct{}
+
+// 模拟写出文件尾失败。
+func (failedOutput) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }

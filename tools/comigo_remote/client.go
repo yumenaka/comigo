@@ -2,6 +2,7 @@ package comigo_remote
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"net/url"
 	"path"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/yumenaka/comigo/assets/locale"
@@ -28,6 +30,8 @@ type Client struct {
 	username string
 	password string
 	http     *http.Client
+	loginMu  sync.Mutex
+	session  int
 }
 
 type successBody struct {
@@ -223,106 +227,83 @@ func (c *Client) Delete(apiPath string, query url.Values) ([]byte, string, error
 	return c.doBytes(http.MethodDelete, apiPath, query, nil, "")
 }
 
-// GetResponse 流式代理远端 GET 响应，供音视频等需要 Range 的原始资源使用。
-func (c *Client) GetResponse(apiPath string, query url.Values, headers http.Header) (*http.Response, error) {
-	if c.username != "" {
-		if err := c.login(); err != nil {
-			return nil, err
-		}
-	}
-	resp, err := c.doRequest(http.MethodGet, apiPath, query, nil, "", headers)
+// GetResponse 将下游取消信号传给上游，响应体由调用者关闭。
+func (c *Client) GetResponse(ctx context.Context, apiPath string, query url.Values, headers http.Header) (*http.Response, error) {
+	return c.request(ctx, http.MethodGet, apiPath, query, nil, "", headers)
+}
+
+// doBytes 用于需要解析完整响应的接口。
+func (c *Client) doBytes(method, apiPath string, query url.Values, body []byte, contentType string) ([]byte, string, error) {
+	resp, err := c.request(context.Background(), method, apiPath, query, body, contentType, nil)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	if resp.StatusCode == http.StatusUnauthorized && c.username != "" {
-		resp.Body.Close()
-		if err := c.login(); err != nil {
-			return nil, err
+	defer resp.Body.Close()
+	defer c.startWaitLog(method, apiPath+" body", time.Now())()
+	data, err := io.ReadAll(resp.Body)
+	return data, resp.Header.Get("Content-Type"), err
+}
+
+// request 在首次访问及首次 401 时建立会话，重试时重新构造请求体。
+func (c *Client) request(ctx context.Context, method, apiPath string, query url.Values, body []byte, contentType string, headers http.Header) (*http.Response, error) {
+	var session int
+	for attempt := 0; ; attempt++ {
+		if c.username != "" {
+			var err error
+			session, err = c.login(ctx, session)
+			if err != nil {
+				return nil, err
+			}
 		}
-		resp, err = c.doRequest(http.MethodGet, apiPath, query, nil, "", headers)
+		req, err := http.NewRequestWithContext(ctx, method, c.apiURL(apiPath, query), bytes.NewReader(body))
 		if err != nil {
 			return nil, err
 		}
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		defer resp.Body.Close()
-		return nil, fmt.Errorf("remote Comigo GET %s failed: %s", apiPath, resp.Status)
-	}
-	return resp, nil
-}
-
-func (c *Client) doBytes(method string, apiPath string, query url.Values, body []byte, contentType string) ([]byte, string, error) {
-	if c.username != "" {
-		if err := c.login(); err != nil {
-			return nil, "", err
+		if headers != nil {
+			req.Header = headers.Clone()
+		}
+		if contentType != "" {
+			req.Header.Set("Content-Type", contentType)
+		}
+		resp, err := c.doHTTP(req, method, apiPath)
+		if err != nil {
+			return nil, err
+		}
+		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			return resp, nil
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusUnauthorized || c.username == "" || attempt != 0 {
+			return nil, fmt.Errorf("remote Comigo %s %s failed: %s", method, apiPath, resp.Status)
 		}
 	}
-	data, responseContentType, status, err := c.doOnce(method, apiPath, query, body, contentType)
-	if status != http.StatusUnauthorized || c.username == "" {
-		return data, responseContentType, err
-	}
-	if err := c.login(); err != nil {
-		return nil, "", err
-	}
-	data, responseContentType, _, err = c.doOnce(method, apiPath, query, body, contentType)
-	return data, responseContentType, err
 }
 
-func (c *Client) doOnce(method string, apiPath string, query url.Values, body []byte, contentType string) ([]byte, string, int, error) {
-	resp, err := c.doRequest(method, apiPath, query, body, contentType, nil)
+// login 同一客户端并发遇到会话过期时，只由第一个请求刷新 Cookie。
+func (c *Client) login(ctx context.Context, expired int) (int, error) {
+	c.loginMu.Lock()
+	defer c.loginMu.Unlock()
+	if c.session != expired {
+		return c.session, nil
+	}
+	form := url.Values{"username": {c.username}, "password": {c.password}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.apiURL("/api/login", nil), strings.NewReader(form.Encode()))
 	if err != nil {
-		return nil, "", 0, err
-	}
-	defer resp.Body.Close()
-	stopBodyLog := c.startWaitLog(method, apiPath+" body", time.Now())
-	data, readErr := io.ReadAll(resp.Body)
-	stopBodyLog()
-	if readErr != nil {
-		return nil, "", resp.StatusCode, readErr
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return data, resp.Header.Get("Content-Type"), resp.StatusCode, fmt.Errorf("remote Comigo %s %s failed: %s", method, apiPath, resp.Status)
-	}
-	return data, resp.Header.Get("Content-Type"), resp.StatusCode, nil
-}
-
-func (c *Client) doRequest(method string, apiPath string, query url.Values, body []byte, contentType string, headers http.Header) (*http.Response, error) {
-	req, err := http.NewRequest(method, c.apiURL(apiPath, query), bytes.NewReader(body))
-	if err != nil {
-		return nil, err
-	}
-	if contentType != "" {
-		req.Header.Set("Content-Type", contentType)
-	}
-	for key, values := range headers {
-		for _, value := range values {
-			req.Header.Add(key, value)
-		}
-	}
-	return c.doHTTP(req, method, apiPath)
-}
-
-func (c *Client) login() error {
-	form := url.Values{}
-	form.Set("username", c.username)
-	form.Set("password", c.password)
-	req, err := http.NewRequest(http.MethodPost, c.apiURL("/api/login", nil), strings.NewReader(form.Encode()))
-	if err != nil {
-		return err
+		return 0, err
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	resp, err := c.doHTTP(req, http.MethodPost, "/api/login")
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("remote Comigo login failed: %s", resp.Status)
+		return 0, fmt.Errorf("remote Comigo login failed: %s", resp.Status)
 	}
-	return nil
+	c.session++
+	return c.session, nil
 }
 
-// doHTTP 在等待远端 Comigo 响应时定期打印进度，避免长超时看起来像卡死。
 func (c *Client) doHTTP(req *http.Request, method string, apiPath string) (*http.Response, error) {
 	stopLog := c.startWaitLog(method, apiPath, time.Now())
 	defer stopLog()
@@ -378,6 +359,7 @@ func LocalizeBook(storeURL string, remoteBook, indexedBook *model.Book) *model.B
 	localBook.IsRemote = true
 	localBook.BookMarks = nil
 	localBook.ChildBooksID = append([]string(nil), indexedBook.ChildBooksID...)
+	localBook.ChildBooksNum = len(localBook.ChildBooksID)
 	localBook.Cover.Url = LocalCoverURL(localBook.BookID, localBook.RemoteStoreKey, remoteBook.Cover.Url)
 	localBook.PageInfos = make(model.PageInfos, len(remoteBook.PageInfos))
 	for i := range remoteBook.PageInfos {
@@ -385,6 +367,18 @@ func LocalizeBook(storeURL string, remoteBook, indexedBook *model.Book) *model.B
 		localBook.PageInfos[i].Url = LocalFileURL(localBook.BookID, localBook.RemoteStoreKey, remoteBook.PageInfos[i])
 	}
 	return &localBook
+}
+
+// IndexedBook 仅接受由本次 remote_store 选中的书库，避免把另一书库的 ID 发给远端。
+func IndexedBook(storeURL, id string) (*model.Book, error) {
+	b, err := model.IStore.GetBook(id)
+	if err != nil {
+		return nil, err
+	}
+	if b.Deleted || b.StoreUrl != storeURL {
+		return nil, fmt.Errorf("remote book not found: %s", id)
+	}
+	return b, nil
 }
 
 // ResolveBook 根据本机 BookID 和 remote_store 参数实时获取远端书籍详情。
@@ -396,7 +390,7 @@ func ResolveBook(storeURLs []string, remoteStoreKey string, localBookID string, 
 	if err != nil {
 		return nil, true, err
 	}
-	localBook, err := model.IStore.GetBook(localBookID)
+	localBook, err := IndexedBook(storeURL, localBookID)
 	if err != nil {
 		return nil, true, err
 	}

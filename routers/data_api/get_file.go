@@ -51,15 +51,16 @@ func GetFile(c echo.Context) error {
 		if err != nil {
 			return writeRemoteComigoError(c, err)
 		}
-		imgData, contentType, err := client.GetBytes("/api/get-file", remoteComigoQuery(c, localBook.RemoteBookID))
+		resp, err := client.GetResponse(c.Request().Context(), "/api/get-file", remoteComigoQuery(c, localBook.RemoteBookID), nil)
 		if err != nil {
 			return writeRemoteComigoError(c, err)
 		}
-		return c.Blob(http.StatusOK, contentType, imgData)
+		defer resp.Body.Close()
+		return c.Stream(resp.StatusCode, resp.Header.Get(echo.HeaderContentType), resp.Body)
 	}
 
 	// 获取书籍信息
-	book, err := model.IStore.GetBook(req.bookID)
+	book, err := model.GetShelfBook(req.bookID)
 	if err != nil {
 		logger.Infof(locale.GetString("log_getbook_error_common"), err)
 		return apiresp.Error(c, http.StatusNotFound, "book_not_found", "Book not found", map[string]string{"id": req.bookID})

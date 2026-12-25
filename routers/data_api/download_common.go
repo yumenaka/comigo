@@ -20,7 +20,7 @@ func requireBookByQueryID(c echo.Context) (book *model.Book, handled bool, err e
 		return nil, true, apiresp.BadRequest(c, "missing_param", "id is required", map[string]string{"param": "id"})
 	}
 
-	book, err = model.IStore.GetBook(id)
+	book, err = model.GetShelfBook(id)
 	if err != nil {
 		logger.Infof(locale.GetString("log_getbook_error_common"), err)
 		return nil, true, apiresp.Error(c, http.StatusNotFound, "book_not_found", "Book not found", map[string]string{"id": id})

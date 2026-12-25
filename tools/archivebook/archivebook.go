@@ -98,20 +98,46 @@ func ReadPage(ctx context.Context, filename string, source io.Reader, nameInArch
 	if nameInArchive == "" {
 		return nil, errors.New("name in archive is empty")
 	}
-	format, stream, err := archives.Identify(ctx, filename, source)
-	if err != nil {
+	var data []byte
+	err := Walk(ctx, filename, source, opt.TextEncoding, func(_ context.Context, f archives.FileInfo) error {
+		if f.NameInArchive != nameInArchive {
+			return nil
+		}
+		r, err := f.Open()
+		if err != nil {
+			return err
+		}
+		defer r.Close()
+		data, err = io.ReadAll(r)
+		if err != nil {
+			return err
+		}
+		// 命中首个同名页面后停止解压。
+		return fs.SkipAll
+	})
+	if err != nil && !errors.Is(err, fs.SkipAll) {
 		return nil, err
 	}
-	if zipFormat, ok := format.(archives.Zip); ok {
-		if opt.TextEncoding != "" {
-			zipFormat.TextEncoding = encoding.ByName(opt.TextEncoding)
-		}
-		return extractFile(ctx, zipFormat, stream, nameInArchive)
+	if data == nil {
+		return nil, errors.New("file not found in archive")
+	}
+	return data, nil
+}
+
+// Walk 扫描和读取使用相同的格式识别、文件名解码和原始归档路径。
+func Walk(ctx context.Context, filename string, source io.Reader, textEncoding string, visit archives.FileHandler) error {
+	format, stream, err := archives.Identify(ctx, filename, source)
+	if err != nil {
+		return err
+	}
+	if z, ok := format.(archives.Zip); ok && textEncoding != "" {
+		z.TextEncoding = encoding.ByName(textEncoding)
+		return z.Extract(ctx, stream, visit)
 	}
 	if extractor, ok := format.(archives.Extractor); ok {
-		return extractFile(ctx, extractor, stream, nameInArchive)
+		return extractor.Extract(ctx, stream, visit)
 	}
-	return nil, errors.New("unsupported archive format")
+	return errors.New("unsupported archive format")
 }
 
 // SortPages 按 Comigo 的页面排序规则排序。
@@ -124,11 +150,11 @@ func SortPages(pages []Page, sortBy string) {
 	}
 	switch sortBy {
 	case "filename_reverse":
-		less = func(i, j int) bool { return !tools.Compare(pages[i].Name, pages[j].Name) }
+		less = func(i, j int) bool { return tools.Compare(pages[j].Name, pages[i].Name) }
 	case "filesize":
 		less = func(i, j int) bool { return pages[i].Size > pages[j].Size }
 	case "filesize_reverse":
-		less = func(i, j int) bool { return pages[i].Size <= pages[j].Size }
+		less = func(i, j int) bool { return pages[i].Size < pages[j].Size }
 	case "modify_time":
 		less = func(i, j int) bool { return pages[i].ModTime.After(pages[j].ModTime) }
 	case "modify_time_reverse":
@@ -153,29 +179,6 @@ func IsSupportMedia(checkPath string, mediaTypes []string) bool {
 		}
 	}
 	return false
-}
-
-func extractFile(ctx context.Context, extractor archives.Extractor, sourceArchive io.Reader, nameInArchive string) ([]byte, error) {
-	var data []byte
-	err := extractor.Extract(ctx, sourceArchive, func(ctx context.Context, f archives.FileInfo) error {
-		if f.NameInArchive != nameInArchive {
-			return nil
-		}
-		readCloser, err := f.Open()
-		if err != nil {
-			return err
-		}
-		defer readCloser.Close()
-		data, err = io.ReadAll(readCloser)
-		return err
-	})
-	if err != nil {
-		return nil, err
-	}
-	if data == nil {
-		return nil, errors.New("file not found in archive")
-	}
-	return data, nil
 }
 
 func pageURL(bookID string, nameInArchive string) string {

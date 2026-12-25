@@ -181,11 +181,21 @@ const $1a8cbe20bd4985ca$var$deepFind = (obj, path, keySeparator = '.')=>{
 };
 const $1a8cbe20bd4985ca$var$getCleanedCode = (code)=>code?.replace(/_/g, '-');
 const $1a8cbe20bd4985ca$var$isSpace = (c)=>c === ' ' || c === '\t' || c === '\n' || c === '\r';
-const $1a8cbe20bd4985ca$var$hasUnclosedParen = (str)=>{
+const $1a8cbe20bd4985ca$var$splitFormats = (str, separator)=>{
+    const formats = [];
     let depth = 0;
     let quoted = false;
     let prev = '';
+    let start = 0;
     for(let i = 0; i < str.length; i += 1){
+        if (separator && depth === 0 && str.startsWith(separator, i)) {
+            formats.push(str.slice(start, i));
+            i += separator.length - 1;
+            start = i + 1;
+            quoted = false;
+            prev = '';
+            continue;
+        }
         const c = str[i];
         if (quoted) {
             if (c === "'") {
@@ -203,19 +213,7 @@ const $1a8cbe20bd4985ca$var$hasUnclosedParen = (str)=>{
             if (!$1a8cbe20bd4985ca$var$isSpace(c)) prev = c;
         }
     }
-    return depth > 0;
-};
-const $1a8cbe20bd4985ca$var$splitFormats = (str, separator)=>{
-    const raw = str.split(separator);
-    const formats = [];
-    for(let i = 0; i < raw.length; i += 1){
-        let f = raw[i];
-        while($1a8cbe20bd4985ca$var$hasUnclosedParen(f) && i + 1 < raw.length){
-            i += 1;
-            f = `${f}${separator}${raw[i]}`;
-        }
-        formats.push(f);
-    }
+    formats.push(str.slice(start));
     return formats;
 };
 const $1a8cbe20bd4985ca$var$consoleLogger = {
@@ -490,6 +488,7 @@ function $1a8cbe20bd4985ca$export$ec2cccc18ab4c2ae(selector, opts) {
     return path.join(keySeparator);
 }
 const $1a8cbe20bd4985ca$var$isZeroCount = (count)=>count === 0 || typeof count === 'bigint' && !count;
+const $1a8cbe20bd4985ca$var$CHILD = {};
 const $1a8cbe20bd4985ca$var$shouldHandleAsObject = (res)=>!$1a8cbe20bd4985ca$var$isString(res) && typeof res !== 'boolean' && typeof res !== 'number';
 class $1a8cbe20bd4985ca$var$Translator extends $1a8cbe20bd4985ca$var$EventEmitter {
     constructor(services, options = {}){
@@ -551,7 +550,7 @@ class $1a8cbe20bd4985ca$var$Translator extends $1a8cbe20bd4985ca$var$EventEmitte
             ] : namespaces
         };
     }
-    translate(keys, o, lastKey) {
+    translate(keys, o, lastKey, isChild) {
         let opt = typeof o === 'object' ? {
             ...o
         } : o;
@@ -574,7 +573,11 @@ class $1a8cbe20bd4985ca$var$Translator extends $1a8cbe20bd4985ca$var$EventEmitte
             }) : String(k));
         const returnDetails = opt.returnDetails !== undefined ? opt.returnDetails : this.options.returnDetails;
         const keySeparator = opt.keySeparator !== undefined ? opt.keySeparator : this.options.keySeparator;
-        const { key: key, namespaces: namespaces } = this.extractFromKey(keys[keys.length - 1], opt);
+        const lookupOpt = isChild === $1a8cbe20bd4985ca$var$CHILD ? {
+            ...opt,
+            nsSeparator: false
+        } : opt;
+        const { key: key, namespaces: namespaces } = this.extractFromKey(keys[keys.length - 1], lookupOpt);
         const namespace = namespaces[namespaces.length - 1];
         let nsSeparator = opt.nsSeparator !== undefined ? opt.nsSeparator : this.options.nsSeparator;
         if (nsSeparator === undefined) nsSeparator = ':';
@@ -602,7 +605,7 @@ class $1a8cbe20bd4985ca$var$Translator extends $1a8cbe20bd4985ca$var$EventEmitte
             };
             return key;
         }
-        const resolved = this.resolve(keys, opt);
+        const resolved = this.resolve(keys, lookupOpt);
         let res = resolved?.res;
         const resUsedKey = resolved?.usedKey || key;
         const resExactUsedKey = resolved?.exactUsedKey || key;
@@ -650,17 +653,13 @@ class $1a8cbe20bd4985ca$var$Translator extends $1a8cbe20bd4985ca$var$EventEmitte
                 const newKeyToUse = resTypeIsArray ? resExactUsedKey : resUsedKey;
                 for(const m in resForObjHndl)if (Object.prototype.hasOwnProperty.call(resForObjHndl, m)) {
                     const deepKey = `${newKeyToUse}${keySeparator}${m}`;
-                    if (hasDefaultValue && !res) copy[m] = this.translate(deepKey, {
-                        ...opt,
-                        defaultValue: $1a8cbe20bd4985ca$var$shouldHandleAsObject(defaultValue) ? defaultValue[m] : undefined,
-                        joinArrays: false,
-                        ns: namespaces
-                    });
-                    else copy[m] = this.translate(deepKey, {
+                    const childOpt = {
                         ...opt,
                         joinArrays: false,
                         ns: namespaces
-                    });
+                    };
+                    if (hasDefaultValue && !res) childOpt.defaultValue = $1a8cbe20bd4985ca$var$shouldHandleAsObject(defaultValue) ? defaultValue[m] : undefined;
+                    copy[m] = this.translate(deepKey, childOpt, undefined, $1a8cbe20bd4985ca$var$CHILD);
                     if (copy[m] === deepKey) copy[m] = resForObjHndl[m];
                 }
                 res = copy;
@@ -687,7 +686,7 @@ class $1a8cbe20bd4985ca$var$Translator extends $1a8cbe20bd4985ca$var$EventEmitte
                 this.logger.log(updateMissing ? 'updateKey' : 'missingKey', lng, namespace, needsPluralHandling && !updateMissing ? `${key}${this.pluralResolver.getSuffix(lng, opt.count, opt)}` : key, updateMissing ? defaultValue : res);
                 if (keySeparator && this.logger.debug) {
                     const fk = this.resolve(key, {
-                        ...opt,
+                        ...lookupOpt,
                         keySeparator: false
                     });
                     if (fk && fk.res) this.logger.warn('Seems the loaded translations were in flat JSON format instead of nested. Either set keySeparator: false on init or make sure your translations are published in nested format.');
@@ -1159,6 +1158,17 @@ const $1a8cbe20bd4985ca$var$deepFindWithDefaults = (data, defaultData, key, keyS
     return path;
 };
 const $1a8cbe20bd4985ca$var$escapeNestingOptionsValue = (value)=>$1a8cbe20bd4985ca$var$makeString(value).replace(/["'\\&<>\u0000-\u001f]/g, (c)=>`\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+const $1a8cbe20bd4985ca$var$countStarts = (value, marks)=>{
+    if ($1a8cbe20bd4985ca$var$isString(value)) {
+        let n = 0;
+        marks.forEach((m)=>{
+            for(let i = value.indexOf(m); i !== -1; i = value.indexOf(m, i + 1))n += 1;
+        });
+        return n;
+    }
+    if (value && typeof value === 'object') return Object.values(value).reduce((n, v)=>n + $1a8cbe20bd4985ca$var$countStarts(v, marks), 0);
+    return 0;
+};
 class $1a8cbe20bd4985ca$var$Interpolator {
     constructor(options = {}, logger = $1a8cbe20bd4985ca$var$baseLogger){
         this.logger = logger.create('interpolator');
@@ -1199,8 +1209,8 @@ class $1a8cbe20bd4985ca$var$Interpolator {
             }
             return new RegExp(pattern, 'g');
         };
-        this.regexp = getOrResetRegExp(this.regexp, `${this.prefix}(.+?)${this.suffix}`);
-        this.regexpUnescape = getOrResetRegExp(this.regexpUnescape, `${this.prefix}${this.unescapePrefix}(.+?)${this.unescapeSuffix}${this.suffix}`);
+        this.regexp = getOrResetRegExp(this.regexp, `${this.prefix}(?:(.+?)${this.suffix}|.+)`);
+        this.regexpUnescape = getOrResetRegExp(this.regexpUnescape, `${this.prefix}${this.unescapePrefix}(?:(.+?)${this.unescapeSuffix}${this.suffix}|.+)`);
         this.nestingRegexp = getOrResetRegExp(this.nestingRegexp, `${this.nestingPrefix}((?:[^()"']|"[^"]*"|'[^']*'|\\((?:[^()"']|"[^"]*"|'[^']*')*\\))*?)${this.nestingSuffix}`);
     }
     interpolate(str, data, lng, options, escape) {
@@ -1227,11 +1237,11 @@ class $1a8cbe20bd4985ca$var$Interpolator {
                 interpolationkey: k
             });
         };
-        this.resetRegExp();
         if (this.logger.debug && typeof str === 'string' && /\$t\([^)]*\{[^}]*\{\{-/.test(str)) this.logger.warn("nesting options string contains a variable inserted unescaped with {{- }}: if its value is attacker-controlled it can inject additional nesting options (e.g. redirect lng/ns). Use {{var}} there, which is escaped for the options, or sanitise untrusted input before passing it to t().");
         const missingInterpolationHandler = options?.missingInterpolationHandler || this.options.missingInterpolationHandler;
         const skipOnVariables = options?.interpolation?.skipOnVariables !== undefined ? options.interpolation.skipOnVariables : this.options.interpolation.skipOnVariables;
         if ($1a8cbe20bd4985ca$var$isString(str) && !str.includes(this.prefixText)) return str;
+        this.resetRegExp();
         if (!escape) {
             escape = (val)=>this.escapeValue ? this.escape(val) : val;
             if ($1a8cbe20bd4985ca$var$isString(str) && str.includes(this.nestingPrefixText)) {
@@ -1267,7 +1277,9 @@ class $1a8cbe20bd4985ca$var$Interpolator {
         let shift = 0;
         todos.forEach((todo)=>{
             replaces = 0;
+            todo.regex.lastIndex = 0;
             while(match = todo.regex.exec(str)){
+                if (match[1] === undefined) continue;
                 const at = match.index - shift;
                 const written = unescapedValues.find(([start, end])=>at >= start && at < end);
                 if (written) {
@@ -1278,11 +1290,13 @@ class $1a8cbe20bd4985ca$var$Interpolator {
                 const matchEnd = todo.regex.lastIndex;
                 value = handleFormat(matchedVar);
                 todo.regex.lastIndex = matchEnd;
+                let fromHandler = false;
                 if (value === undefined) {
                     if (typeof missingInterpolationHandler === 'function') {
                         const temp = missingInterpolationHandler(str, match, options);
                         todo.regex.lastIndex = matchEnd;
                         value = $1a8cbe20bd4985ca$var$isString(temp) ? temp : '';
+                        fromHandler = true;
                     } else if (options && Object.prototype.hasOwnProperty.call(options, matchedVar.split(this.formatSeparator)[0].trim())) value = '';
                     else if (skipOnVariables) {
                         if (this.logger.debug) this.logger.once(`${original}\u0000${match[0]}`, 'warn', `missed to pass in variable ${matchedVar} for interpolating ${original}`);
@@ -1293,7 +1307,7 @@ class $1a8cbe20bd4985ca$var$Interpolator {
                         value = '';
                     }
                 } else if (!$1a8cbe20bd4985ca$var$isString(value) && !this.useRawValueToEscape) value = $1a8cbe20bd4985ca$var$makeString(value);
-                const safeValue = $1a8cbe20bd4985ca$var$makeString(todo.safeValue(value));
+                const safeValue = $1a8cbe20bd4985ca$var$makeString(todo.safeValue(value, fromHandler));
                 str = str.slice(0, match.index) + safeValue + str.slice(match.index + match[0].length);
                 if (skipOnVariables) {
                     if (todo.regex === this.regexpUnescape) unescapedValues.push([
@@ -1329,11 +1343,26 @@ class $1a8cbe20bd4985ca$var$Interpolator {
             };
             try {
                 const parsed = parse($1a8cbe20bd4985ca$var$escapeNestingOptionsValue);
-                const verbatim = this.escapeValue ? Object.keys(parsed).filter((k)=>k.startsWith('defaultValue') || k === 'joinArrays') : [];
+                const verbatim = Object.keys(parsed).filter((k)=>k.startsWith('defaultValue') || k === 'joinArrays');
                 if (verbatim.length) {
-                    const escaped = parse((val)=>$1a8cbe20bd4985ca$var$escapeNestingOptionsValue(this.escape(val)));
+                    const fill = this.escapeValue ? (val)=>$1a8cbe20bd4985ca$var$escapeNestingOptionsValue(this.escape(val)) : $1a8cbe20bd4985ca$var$escapeNestingOptionsValue;
+                    const escaped = this.escapeValue ? parse(fill) : parsed;
+                    const skipOnVariables = options.interpolation?.skipOnVariables ?? this.options.interpolation.skipOnVariables;
+                    const marks = [
+                        this.prefixText,
+                        this.nestingPrefixText
+                    ];
+                    const digit = [
+                        '1',
+                        '2',
+                        '3'
+                    ].find((d)=>!marks.some((m)=>m.includes(d)));
+                    const literal = skipOnVariables && verbatim.some((k)=>$1a8cbe20bd4985ca$var$countStarts(escaped[k], marks) > 0) && parse((val, fromHandler)=>fromHandler ? fill(val) : digit);
                     verbatim.forEach((k)=>{
-                        parsed[k] = escaped[k];
+                        if (literal && $1a8cbe20bd4985ca$var$countStarts(escaped[k], marks) > $1a8cbe20bd4985ca$var$countStarts(literal[k], marks)) {
+                            this.logger.warn(`a value in the nesting options of ${key} adds a placeholder or a nesting to ${k}, which is left out`);
+                            delete parsed[k];
+                        } else parsed[k] = escaped[k];
                     });
                 }
                 clonedOptions = inheritedOptions ? {
@@ -1344,7 +1373,6 @@ class $1a8cbe20bd4985ca$var$Interpolator {
                 this.logger.warn(`failed parsing options string in nesting for key ${key}`, e);
                 return `${key}${sep}${optionsString}`;
             }
-            if (clonedOptions.defaultValue && clonedOptions.defaultValue.includes(this.prefix)) delete clonedOptions.defaultValue;
             return key;
         };
         if ($1a8cbe20bd4985ca$var$isString(str) && !str.includes(this.nestingPrefixText)) return str;
@@ -1359,7 +1387,9 @@ class $1a8cbe20bd4985ca$var$Interpolator {
             clonedOptions = clonedOptions.replace && !$1a8cbe20bd4985ca$var$isString(clonedOptions.replace) ? clonedOptions.replace : clonedOptions;
             clonedOptions.applyPostProcessor = false;
             delete clonedOptions.defaultValue;
-            const keyEndIndex = /{.*}/s.test(match[1]) ? match[1].lastIndexOf('}') + 1 : match[1].indexOf(this.formatSeparator);
+            const optionsStart = match[1].indexOf('{');
+            const optionsEnd = match[1].lastIndexOf('}') + 1;
+            const keyEndIndex = optionsStart > -1 && optionsEnd > optionsStart ? optionsEnd : match[1].indexOf(this.formatSeparator);
             if (keyEndIndex !== -1) {
                 formatters = $1a8cbe20bd4985ca$var$splitFormats(match[1].slice(keyEndIndex), this.formatSeparator).map((elem)=>elem.trim()).filter(Boolean);
                 match[1] = match[1].slice(0, keyEndIndex);
@@ -2576,14 +2606,14 @@ const $65e377f790d01bf6$var$serializeCookie = (name, val, options = {
     return str;
 };
 const $65e377f790d01bf6$var$cookie = {
-    create (name, value, minutes, domain, cookieOptions = {
+    create (name, value, minutes, domain, options = {
         path: '/',
         sameSite: 'strict'
     }) {
-        if (minutes) {
-            cookieOptions.expires = new Date();
-            cookieOptions.expires.setTime(cookieOptions.expires.getTime() + minutes * 60000);
-        }
+        const cookieOptions = {
+            ...options
+        };
+        if (minutes) cookieOptions.expires = new Date(Date.now() + minutes * 60000);
         if (domain) cookieOptions.domain = domain;
         document.cookie = $65e377f790d01bf6$var$serializeCookie(name, value, cookieOptions);
     },
@@ -2655,7 +2685,7 @@ var $65e377f790d01bf6$var$hash = {
                 }
                 if (found) return found;
                 if (!found && lookupFromHashIndex > -1) {
-                    const language = hash.match(/\/([a-zA-Z][a-zA-Z0-9-]*)?/g);
+                    const language = hash.split('?', 1)[0].match(/\/([a-zA-Z][a-zA-Z0-9-]*)?/g);
                     if (!Array.isArray(language)) return undefined;
                     const index = typeof lookupFromHashIndex === 'number' ? lookupFromHashIndex : 0;
                     return language[index]?.replace('/', '');

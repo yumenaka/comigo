@@ -170,12 +170,9 @@ func TestFindConfigFileUsesOnlyPlatformFilename(t *testing.T) {
 
 // 验证已有生效配置时，配置管理器只能保存回同一个目录。
 func TestSaveConfigOnlyAllowsActiveLocation(t *testing.T) {
-	oldCfg := CopyCfg()
-	t.Cleanup(func() {
-		*GetCfg() = oldCfg
-	})
-
-	*GetCfg() = newDefaultConfig()
+	defer ReplaceConfig(CopyCfg())
+	ReplaceConfig(newDefaultConfig())
+	t.Setenv("COMIGO_CONFIG_DIR", "")
 	home := t.TempDir()
 	work := t.TempDir()
 	t.Setenv("HOME", home)

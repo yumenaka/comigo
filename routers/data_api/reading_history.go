@@ -54,7 +54,7 @@ func GetReadingHistory(c echo.Context) error {
 	}
 
 	// 获取所有书籍
-	allBooks, err := model.IStore.ListBooks()
+	allBooks, err := model.ListShelfBooks(true)
 	if err != nil {
 		logger.Infof(locale.GetString("log_error_listing_books"), err)
 		return apiresp.Error(c, http.StatusInternalServerError, "list_books_failed", locale.GetString("err_internal_server"), nil)
@@ -70,7 +70,7 @@ func GetReadingHistory(c echo.Context) error {
 			// 只收集有阅读记录的书签（page_index > 0）
 			if mark.PageIndex > 0 {
 				info := book.BookInfo
-				info.Cover = book.GetCover()
+
 				bookinfoWithMark := model.BookinfoWithBookMark{
 					BookInfo: info,
 					BookMark: mark,
@@ -93,53 +93,21 @@ func GetReadingHistory(c echo.Context) error {
 
 	totalCount := len(readingHistory)
 
-	// 如果设置了 limit 参数，直接返回前 N 条（用于 drawer）
+	// 先合并、排序和分页，再为命中的书籍补齐旧索引缺失的封面。
+	totalPages := 1
 	if limit > 0 {
-		if limit > totalCount {
-			limit = totalCount
-		}
-		return c.JSON(http.StatusOK, ReadingHistoryResponse{
-			Items:      readingHistory[:limit],
-			TotalCount: totalCount,
-			Page:       1,
-			PageSize:   limit,
-			TotalPages: 1,
-		})
-	}
-
-	// 否则进行分页处理（用于设置页面）
-	totalPages := (totalCount + pageSize - 1) / pageSize
-	if totalPages == 0 {
-		totalPages = 1
-	}
-
-	// 确保页码有效
-	if page > totalPages {
-		page = totalPages
-	}
-
-	// 计算分页范围
-	start := (page - 1) * pageSize
-	end := start + pageSize
-	if end > totalCount {
-		end = totalCount
-	}
-
-	// 获取当前页的数据
-	var items []model.BookinfoWithBookMark
-	if start < totalCount {
-		items = readingHistory[start:end]
+		page = 1
+		pageSize = min(limit, totalCount)
 	} else {
-		items = []model.BookinfoWithBookMark{}
+		totalPages = max(1, (totalCount-1)/pageSize+1)
+		page = min(page, totalPages)
 	}
-
-	return c.JSON(http.StatusOK, ReadingHistoryResponse{
-		Items:      items,
-		TotalCount: totalCount,
-		Page:       page,
-		PageSize:   pageSize,
-		TotalPages: totalPages,
-	})
+	start := (page - 1) * pageSize
+	items := readingHistory[start : start+min(pageSize, totalCount-start)]
+	for i := range items {
+		fillBookmarkCover(&items[i].BookInfo)
+	}
+	return c.JSON(http.StatusOK, ReadingHistoryResponse{Items: items, TotalCount: totalCount, Page: page, PageSize: pageSize, TotalPages: totalPages})
 }
 
 // remoteComigoReadingHistory 实时汇总远端 Comigo 阅读进度，并映射回本地远程书籍 ID。
@@ -173,7 +141,7 @@ func remoteComigoReadingHistory(allBooks []*model.Book) []model.BookinfoWithBook
 				continue
 			}
 			localBookInfo := localBook.BookInfo
-			localBookInfo.Cover = localBook.GetCover()
+
 			item.BookMark.BookID = localBook.BookID
 			item.BookMark.BookStoreID = localBook.GetStoreID()
 			history = append(history, model.BookinfoWithBookMark{

@@ -611,15 +611,13 @@ function guessMimeType(filename) {
     return 'application/octet-stream'
 }
 
-function getReaderPageImages() {
-    return Array.from(document.querySelectorAll('#ScrollMainArea img.manga_image[data-scroll-page-num]'))
-}
-
+// 直接遍历当前节点，命中中线后结束测量。
 function resolveReaderCenterPage() {
     const centerY = window.innerHeight / 2
     let active = null
     let closestDistance = Infinity
-    for (const image of getReaderPageImages()) {
+    const images = document.querySelectorAll('#ScrollMainArea img.manga_image[data-scroll-page-num]')
+    for (const image of images) {
         const rect = image.getBoundingClientRect()
         if (rect.height <= 0) continue
         if (rect.top <= centerY && rect.bottom >= centerY) {

@@ -1,7 +1,10 @@
 package scan
 
 import (
+	"archive/tar"
 	"bytes"
+	"github.com/yumenaka/comigo/tools/vfs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
@@ -38,8 +41,12 @@ func TestShiftJISZipNamesAndReading(t *testing.T) {
 	if err = os.WriteFile(path, archive, 0600); err != nil {
 		t.Fatal(err)
 	}
-	book := &model.Book{}
-	if err = handleZipAndEpubFiles(path, book); err != nil {
+	fs, err := vfs.NewLocalFS(filepath.Dir(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	book := &model.Book{BookInfo: model.BookInfo{BookPath: path, Type: model.TypeZip}}
+	if err = scanArchive(fs, book); err != nil {
 		t.Fatal(err)
 	}
 	if len(book.PageInfos) != 1 || book.PageInfos[0].Name != "あ.png" || !book.NonUTF8Zip || book.ZipTextEncoding != "shiftjis" {
@@ -48,6 +55,66 @@ func TestShiftJISZipNamesAndReading(t *testing.T) {
 	data, err := file.GetSingleFile(path, book.PageInfos[0].Name, book.ZipTextEncoding)
 	if err != nil || string(data) != "image fixture" {
 		t.Fatalf("data=%q err=%v", data, err)
+	}
+}
+
+// ZIP 和 TAR 的本地、远端分支都需要跳过排除目录，保留同级页面及原始名称。
+func TestArchivePages(t *testing.T) {
+	old := cfg
+	defer func() { cfg = old }()
+	cfg = &testCfgScan{supportMediaType: []string{".jpg"}}
+	root := t.TempDir()
+	fs, err := vfs.NewLocalFS(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := []string{".comigo/a.jpg", "2.jpg", "sub/1+.jpg"}
+	for _, ext := range []string{".cbz", ".tar"} {
+		var buf bytes.Buffer
+		if ext == ".cbz" {
+			w := zip.NewWriter(&buf)
+			for _, name := range names {
+				if _, err := w.Create(name); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := w.Close(); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			w := tar.NewWriter(&buf)
+			for _, name := range names {
+				if err := w.WriteHeader(&tar.Header{Name: name, Mode: 0600}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := w.Close(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		path := filepath.Join(root, "book"+ext)
+		if err := os.WriteFile(path, buf.Bytes(), 0600); err != nil {
+			t.Fatal(err)
+		}
+		for _, source := range []vfs.FileSystem{fs, &countedRemote{FileSystem: fs}} {
+			ids, _ := model.NewBookIDIndex(nil)
+			b, err := scanFileGetBook(source, model.PageInfo{Path: path, Size: int64(buf.Len())}, root, 0, ids)
+			if err != nil {
+				t.Fatalf("%s remote=%v: %v", ext, source.IsRemote(), err)
+			}
+			if len(b.PageInfos) != 2 || b.PageInfos[0].PageNum == b.PageInfos[1].PageNum {
+				t.Fatal(b.PageInfos)
+			}
+			for i, page := range b.PageInfos {
+				u, err := url.Parse(page.Url)
+				if err != nil || page.Name != names[i+1] || u.Query().Get("filename") != page.Name {
+					t.Fatal(page, err)
+				}
+				if _, err := file.GetSingleFile(path, page.Name, ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
 	}
 }
 
@@ -67,7 +134,7 @@ func TestZIPEncodingInvalidatesExistingMetadata(t *testing.T) {
 		if err := model.IStore.StoreBook(book); err != nil {
 			t.Fatal(err)
 		}
-		_, skip := prepareBookPathForScan(book, 12, modified)
+		skip := unchangedBook(book, 12, modified)
 		if skip != (encoding == "shiftjis") {
 			t.Fatalf("encoding=%q skip=%v", encoding, skip)
 		}

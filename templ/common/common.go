@@ -6,6 +6,7 @@ import (
 	"mime"
 	"net/url"
 	"path/filepath"
+	"slices"
 
 	"github.com/yumenaka/comigo/assets/locale"
 	"github.com/yumenaka/comigo/config"
@@ -21,7 +22,7 @@ func GetPageTitle(bookID string, nowBookNum int, storeBookInfos []model.StoreBoo
 	if bookID == "" {
 		return fmt.Sprintf("%v(x%v) ", config.GetCfg().GetTopStoreName(), nowBookNum)
 	}
-	groupBook, err := model.IStore.GetBook(bookID)
+	groupBook, err := model.GetShelfBook(bookID)
 	if err != nil {
 		logger.Infof(locale.GetString("log_getbook_error_scroll"), err)
 		return "Comigo " + config.GetVersion()
@@ -34,7 +35,7 @@ func GetBookTitle(bookID string) string {
 	if bookID == "" {
 		return "Comigo " + config.GetVersion()
 	}
-	groupBook, err := model.IStore.GetBook(bookID)
+	groupBook, err := model.GetShelfBook(bookID)
 	if err != nil {
 		logger.Infof(locale.GetString("log_getbook_error_scroll"), err)
 		return "Comigo " + config.GetVersion()
@@ -42,40 +43,54 @@ func GetBookTitle(bookID string) string {
 	return groupBook.Title
 }
 
-// GetReturnUrl 阅读或书架页面，返回按钮实际使用的链接
-func GetReturnUrl(BookID string) string {
-	childID := BookID
-	if childID == "" {
+// GetReturnUrl 子书架返回链接仅需索引中的父组 ID。
+func GetReturnUrl(id string) string {
+	if id == "" {
 		return config.PrefixPath("/")
 	}
-	allBooks, err := model.IStore.ListBooks()
+	books, err := model.ListShelfBooks(false)
 	if err != nil {
 		logger.Infof(locale.GetString("log_error_listing_books"), err)
 	}
-	for _, bookGroup := range allBooks {
-		if bookGroup.Type != model.TypeBooksGroup {
-			continue // 只分析书组类型
-		}
-		for _, id := range bookGroup.ChildBooksID {
-			if id == childID {
-				b, err := model.IStore.GetBook(bookGroup.BookID)
-				if err != nil {
-					return config.PrefixPath("/")
-				}
-				return config.PrefixPath("/shelf/" + b.BookID)
-			}
+	return parentLink(id, books)
+}
+
+// parentLink 从已有书目查找父组，避免对父组重新查库。
+func parentLink(id string, books []*model.Book) string {
+	for _, b := range books {
+		if b.Type == model.TypeBooksGroup && slices.Contains(b.ChildBooksID, id) {
+			return config.PrefixPath("/shelf/" + b.BookID)
 		}
 	}
 	return config.PrefixPath("/")
 }
 
-func QuickJumpBarBooks(b *model.Book) (list *model.BookInfos) {
-	list, err := store.GetBookInfoListByBookFolder(b)
-	if err != nil {
-		logger.Infof("%s", err)
-		return nil
+// ReaderNav 阅读页标题栏、抽屉和上下册按钮共享的数据。
+type ReaderNav struct {
+	ReturnURL string
+	Siblings  *model.BookInfos
+	Count     int
+}
+
+// ReaderNavigation 每个阅读请求只读取一次书目，不查询页面或书签。
+func ReaderNavigation(b *model.Book) ReaderNav {
+	nav := ReaderNav{ReturnURL: config.PrefixPath("/")}
+	if b == nil {
+		return nav
 	}
-	return list
+	books, err := model.ListShelfBooks(false)
+	if err != nil {
+		logger.Infof(locale.GetString("log_error_listing_books"), err)
+		return nav
+	}
+	nav.ReturnURL = parentLink(b.BookID, books)
+	nav.Siblings, _ = store.GetBookInfoListByBookFolder(b, books)
+	for _, item := range books {
+		if item.Type != model.TypeBooksGroup {
+			nav.Count++
+		}
+	}
+	return nav
 }
 
 // RawBookURL 生成单文件书籍的原始文件访问地址。
@@ -104,25 +119,23 @@ func RawBookInfoURL(book model.BookInfo) string {
 	return rawURL
 }
 
-func GetFileBase64Text(bookID string, fileName string) string {
-	// 获取书籍信息
-	bookByID, err := model.IStore.GetBook(bookID)
-	if err != nil {
-		logger.Infof(locale.GetString("log_getbook_error_common"), err)
-		return ""
-	}
-	if bookByID.RemoteBookID != "" && bookByID.RemoteStoreKey != "" {
-		return getRemoteComigoFileBase64Text(bookByID, fileName)
+// GetFileBase64Text 复用页面已加载的书籍，避免逐页回查书库。
+func GetFileBase64Text(book *model.Book, fileName string) string {
+	if book.RemoteBookID != "" && book.RemoteStoreKey != "" {
+		return getRemoteComigoFileBase64Text(book, fileName)
 	}
 
 	// 获取图片数据的选项
 	option := fileutil.GetPictureDataOption{
 		PictureName:      fileName,
-		BookIsPDF:        bookByID.Type == model.TypePDF,
-		BookIsDir:        bookByID.Type == model.TypeDir,
-		BookIsNonUTF8Zip: bookByID.NonUTF8Zip,
-		ZipTextEncoding:  bookByID.ZipTextEncoding,
-		BookPath:         bookByID.BookPath,
+		BookID:           book.BookID,
+		IsRemote:         book.IsRemote,
+		RemoteURL:        book.RemoteURL,
+		BookIsPDF:        book.Type == model.TypePDF,
+		BookIsDir:        book.Type == model.TypeDir,
+		BookIsNonUTF8Zip: book.NonUTF8Zip,
+		ZipTextEncoding:  book.ZipTextEncoding,
+		BookPath:         book.BookPath,
 		Debug:            config.GetCfg().Debug,
 		UseCache:         config.GetCfg().UseCache,
 	}

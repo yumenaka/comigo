@@ -16,6 +16,7 @@ import (
 	"github.com/yumenaka/comigo/assets/locale"
 	"github.com/yumenaka/comigo/config"
 	"github.com/yumenaka/comigo/tools"
+	"github.com/yumenaka/comigo/tools/archivebook"
 	"github.com/yumenaka/comigo/tools/logger"
 	"github.com/yumenaka/comigo/tools/vfs"
 )
@@ -46,15 +47,18 @@ type GetPictureDataOption struct {
 func GetPictureData(option GetPictureDataOption) (imgData []byte, contentType string, err error) {
 	pictureName := option.PictureName
 	bookPath := option.BookPath
+	textEncoding := ""
+	if option.BookIsNonUTF8Zip {
+		textEncoding = option.ZipTextEncoding
+		if textEncoding == "" {
+			textEncoding = "gbk"
+		}
+	}
 
 	// 如果是远程压缩包，直接从 WebDAV 流式读取
 	if option.IsRemote && !option.BookIsDir && !option.BookIsPDF && option.RemoteURL != "" {
 		// 获取 VFS 实例
-		// 启用 VFS 缓存以复用已下载的数据，提升性能
-		fs, fsErr := vfs.GetOrCreate(option.RemoteURL, vfs.Options{
-			CacheEnabled: true, // 启用缓存，复用已下载的压缩包数据
-			Timeout:      30,
-		})
+		fs, fsErr := vfs.GetOrCreate(option.RemoteURL)
 		if fsErr != nil {
 			return nil, "", fmt.Errorf("无法连接远程书库: %w", fsErr)
 		}
@@ -77,41 +81,12 @@ func GetPictureData(option GetPictureDataOption) (imgData []byte, contentType st
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 
-		// 从流中读取文件
-		textEncoding := ""
-		if option.BookIsNonUTF8Zip {
-			textEncoding = option.ZipTextEncoding
-			if textEncoding == "" {
-				textEncoding = "gbk"
-			}
-		}
-		// 传入 remoteURL 和 bookPath 用于缓存 FileSystem
-		imgData, err = GetSingleFileFromStream(ctx, fileName, reader, pictureName, textEncoding, option.RemoteURL, bookPath)
-		if err != nil {
-			return nil, "", err
-		}
-	} else {
-		// 本地文件或目录类型
-		actualBookPath := bookPath
-
-		// 如果是特殊编码的ZIP文件
-		if option.BookIsNonUTF8Zip {
-			textEncoding := option.ZipTextEncoding
-			if textEncoding == "" {
-				textEncoding = "gbk"
-			}
-			imgData, err = GetSingleFile(actualBookPath, pictureName, textEncoding)
-			if err != nil {
-				return nil, "", err
-			}
-		}
-		// 如果是一般压缩文件，如zip、rar。epub
-		if !option.BookIsNonUTF8Zip && !option.BookIsDir && !option.BookIsPDF {
-			imgData, err = GetSingleFile(actualBookPath, pictureName, "")
-			if err != nil {
-				return nil, "", err
-			}
-		}
+		imgData, err = archivebook.ReadPage(ctx, fileName, reader, pictureName, archivebook.Options{TextEncoding: textEncoding})
+	} else if !option.BookIsDir && !option.BookIsPDF {
+		imgData, err = GetSingleFile(bookPath, pictureName, textEncoding)
+	}
+	if err != nil {
+		return nil, "", err
 	}
 	// 图片媒体类型，默认根据文件后缀设定。
 	contentType = tools.GetContentTypeByFileName(pictureName)
@@ -150,10 +125,7 @@ func GetPictureData(option GetPictureDataOption) (imgData []byte, contentType st
 	if option.BookIsDir {
 		if option.IsRemote && option.RemoteURL != "" {
 			// 远程目录：直接从 WebDAV 读取图片文件
-			fs, fsErr := vfs.GetOrCreate(option.RemoteURL, vfs.Options{
-				CacheEnabled: true, // 启用 VFS 层面的文件读取缓存（用于优化性能）
-				Timeout:      30,
-			})
+			fs, fsErr := vfs.GetOrCreate(option.RemoteURL)
 			if fsErr != nil {
 				return nil, "", fsErr
 			}
@@ -248,7 +220,7 @@ func getRemotePdfCachePath(bookID, remotePath, remoteURL string) (string, error)
 		return "", err
 	}
 	logger.Infof(locale.GetString("log_remote_pdf_download_on_demand"), remotePath)
-	fs, err := vfs.GetOrCreate(remoteURL, vfs.Options{CacheEnabled: false, Timeout: 30})
+	fs, err := vfs.GetOrCreate(remoteURL)
 	if err != nil {
 		return "", err
 	}

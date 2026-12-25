@@ -15,7 +15,9 @@ import (
 )
 
 // 提供生成书籍组测试所需的最小书库快照。
-type fakeModelStore struct{}
+type fakeModelStore struct {
+	model.StoreInterface
+}
 
 func (s *fakeModelStore) StoreBook(b *model.Book) error            { return nil }
 func (s *fakeModelStore) GetBook(id string) (*model.Book, error)   { return nil, os.ErrNotExist }
@@ -38,6 +40,15 @@ func TestStoreBookMarkConcurrentUpdates(t *testing.T) {
 	const count = 20
 	var wg sync.WaitGroup
 	errs := make(chan error, count)
+	// 同时模拟书架请求复制视图，覆盖书签写入和读者之间的竞争。
+	wg.Go(func() {
+		for range 2500 {
+			books, _ := ramStore.ListBooks()
+			for _, b := range books {
+				_ = b.CloneForView()
+			}
+		}
+	})
 	for page := range count {
 		wg.Add(1)
 		go func() {
@@ -161,12 +172,14 @@ func TestStoreBooksMigrationRetriesAfterSaveFailure(t *testing.T) {
 	if err := os.Remove(fileName); err != nil {
 		t.Fatal(err)
 	}
-	// 失败后继续阅读更新内存进度，重试保存不能再次用旧历史覆盖它。
-	newBook.BookMarks[0].PageIndex = 4
-	if err := ramStore.SaveAllBooksMetaJson(); err != nil {
+	// 失败的候选不能成为可读快照，重试必须从保留的旧历史恢复。
+	if _, err := ramStore.GetBook(newBook.BookID); err == nil {
+		t.Fatal("写盘失败却发布了新索引")
+	}
+	if err := ramStore.StoreBook(newBook); err != nil {
 		t.Fatal(err)
 	}
-	if len(newBook.BookMarks) != 1 || newBook.GetLastReadPage() != 4 || newBook.BookMarks[0].BookID != newBook.BookID || newBook.BookMarks[0].BookStoreID != newBook.GetStoreID() || !newBook.BookComplete {
+	if len(newBook.BookMarks) != 1 || newBook.GetLastReadPage() != 3 || newBook.BookMarks[0].BookID != newBook.BookID || newBook.BookMarks[0].BookStoreID != newBook.GetStoreID() || !newBook.BookComplete {
 		t.Fatalf("恢复历史失败: %+v", newBook)
 	}
 	if _, pending := ramStore.PendingBooks.Load(key); pending {
@@ -238,14 +251,14 @@ func TestStoreBookInMemoryDoesNotPersistMeta(t *testing.T) {
 	book := newStoreGroupTestBook(storeURL, "book-in-memory")
 	ramStore := &StoreInRam{}
 
-	if err := ramStore.storeBookInMemory(book); err != nil {
-		t.Fatalf("storeBookInMemory error: %v", err)
+	if err := ramStore.putBook(book, nil, false); err != nil {
+		t.Fatalf("putBook error: %v", err)
 	}
 	if _, err := ramStore.GetBook(book.BookID); err != nil {
-		t.Fatalf("storeBookInMemory 没有写入内存 Store: %v", err)
+		t.Fatalf("putBook 没有写入内存 Store: %v", err)
 	}
 	if _, err := os.Stat(metaJSONPath(configDir, book)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("storeBookInMemory 不应写 metadata 文件，stat err=%v", err)
+		t.Fatalf("putBook 不应写 metadata 文件，stat err=%v", err)
 	}
 }
 
@@ -334,10 +347,7 @@ func TestPublicJSONHidesLocalPathsButMetadataKeepsThem(t *testing.T) {
 	}
 
 	var restored model.Book
-	if err := json.Unmarshal(metaJSON, &restored); err != nil {
-		t.Fatalf("unmarshal metadata json: %v", err)
-	}
-	if err := restoreBookMetaPrivateFields(metaJSON, &restored); err != nil {
+	if err := unmarshalBookMetaJSON(metaJSON, &restored); err != nil {
 		t.Fatalf("restore metadata private fields: %v", err)
 	}
 	if restored.BookPath != book.BookPath || restored.StoreUrl != book.StoreUrl || restored.RemoteURL != book.RemoteURL {
@@ -412,6 +422,16 @@ func TestGenerateBookGroup_ShouldCreateFolderGroupsForIntermediateDirs(t *testin
 		t.Fatalf("GenerateBookGroup error: %v", err)
 	}
 
+	// 模拟离线重启，只从保存的子书信息重建拓扑。
+	if err := os.Rename(root, root+"-offline"); err != nil {
+		t.Fatal(err)
+	}
+	s = &Store{StoreInfo: StoreInfo{BackendURL: root}}
+	s.BookMap.Store(b1.BookID, b1)
+	s.BookMap.Store(b2.BookID, b2)
+	if err := s.GenerateBookGroup(groupTestBookIDs(t)); err != nil {
+		t.Fatal(err)
+	}
 	expectGroupPaths := map[string]bool{
 		filepath.Join(root, "Steam"):   false,
 		filepath.Join(root, "Steam 2"): false,
@@ -590,7 +610,7 @@ func TestGetBookInfoListByBookFolderUsesRealLocalParentPath(t *testing.T) {
 	colliding := bookForFolderTest("colliding", collidingPath, rootB, model.TypeVideo)
 	setFakeBooks(t, current, sibling, colliding)
 
-	got, err := GetBookInfoListByBookFolder(current)
+	got, err := GetBookInfoListByBookFolder(current, fakeBooks)
 	if err != nil {
 		t.Fatalf("GetBookInfoListByBookFolder error: %v", err)
 	}
@@ -607,7 +627,7 @@ func TestGetBookInfoListByBookFolderSeparatesRemoteStores(t *testing.T) {
 	colliding.IsRemote = true
 	setFakeBooks(t, current, sibling, colliding)
 
-	got, err := GetBookInfoListByBookFolder(current)
+	got, err := GetBookInfoListByBookFolder(current, fakeBooks)
 	if err != nil {
 		t.Fatalf("GetBookInfoListByBookFolder error: %v", err)
 	}
@@ -654,4 +674,133 @@ func groupTestBookIDs(t *testing.T) *model.BookIDIndex {
 		t.Fatal(err)
 	}
 	return ids
+}
+
+// 离线启动和访问书架都应保留索引与阅读进度。
+func TestOfflineShelfPreservesProgress(t *testing.T) {
+	dir := useTempConfigDir(t)
+	old, prev := config.CopyCfg(), model.IStore
+	t.Cleanup(func() { config.ReplaceConfig(old); model.IStore = prev })
+	root := filepath.Join(t.TempDir(), "offline")
+	c := config.CopyCfg()
+	c.StoreUrls = []string{root}
+	config.ReplaceConfig(c)
+	b := newStoreGroupTestBook(root, "offline")
+	b.CreatedByVersion = config.GetVersion()
+	b.BookMarks = model.BookMarks{{Type: model.AutoMark, BookID: b.BookID, PageIndex: 3}}
+	if err := SaveMetaJson(b); err != nil {
+		t.Fatal(err)
+	}
+	stamp := time.Unix(1700000000, 0)
+	if err := os.Chtimes(metaJSONPath(dir, b), stamp, stamp); err != nil {
+		t.Fatal(err)
+	}
+	s := &StoreInRam{}
+	model.IStore = s
+	if err := s.LoadBooks(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := TopOfShelfInfo("default"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.GetBook(b.BookID)
+	if err != nil || got.GetLastReadPage() != 3 {
+		t.Fatalf("离线丢失进度: %+v %v", got, err)
+	}
+	if info, err := os.Stat(metaJSONPath(dir, b)); err != nil || !info.ModTime().Equal(stamp) {
+		t.Fatalf("加载不应重写元数据: %v %v", info, err)
+	}
+}
+
+// 书签写盘失败时，已发布的快照和磁盘数据均保持原状。
+func TestFailedBookmarkWritePreservesSnapshot(t *testing.T) {
+	dir := useTempConfigDir(t)
+	s := &StoreInRam{}
+	b := newStoreGroupTestBook(t.TempDir(), "progress")
+	b.BookMarks = model.BookMarks{{Type: model.AutoMark, BookID: b.BookID, PageIndex: 1}}
+	if err := s.StoreBook(b); err != nil {
+		t.Fatal(err)
+	}
+	blocked := filepath.Join(dir, "blocked")
+	if err := os.WriteFile(blocked, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("COMIGO_CONFIG_DIR", blocked)
+	if err := s.StoreBookMark(&model.BookMark{Type: model.AutoMark, BookID: b.BookID, PageIndex: 2}); err == nil {
+		t.Fatal("未报告保存失败")
+	}
+	if err := s.DeleteBookMark(b.BookID, model.AutoMark, 1); err == nil {
+		t.Fatal("未报告删除失败")
+	}
+	got, err := s.GetBook(b.BookID)
+	if err != nil || got != b || got.GetLastReadPage() != 1 {
+		t.Fatalf("失败时发布了新进度: %+v %v", got, err)
+	}
+	var saved model.Book
+	data, err := os.ReadFile(metaJSONPath(dir, b))
+	if err != nil || json.Unmarshal(data, &saved) != nil || saved.GetLastReadPage() != 1 {
+		t.Fatalf("磁盘进度异常: %v", err)
+	}
+}
+
+// 解析期间的新进度优先于扫描快照，旧 ID 不能被晚到的写入复活。
+func TestRescanUsesLatestProgress(t *testing.T) {
+	dir := useTempConfigDir(t)
+	s := &StoreInRam{}
+	b := newStoreGroupTestBook(t.TempDir(), "old")
+	if err := s.StoreBook(b); err != nil {
+		t.Fatal(err)
+	}
+	replacement := b.CloneForView()
+	replacement.BookID = "replacement"
+	mark := model.NewBookMark(model.AutoMark, b.BookID, b.GetStoreID(), 7, "")
+	if err := s.StoreBookMark(mark); err != nil {
+		t.Fatal(err)
+	}
+	target := metaJSONPath(dir, replacement)
+	if err := os.Mkdir(target, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReplaceBook(b.BookID, replacement); err == nil {
+		t.Fatal("未报告落盘失败")
+	}
+	if _, err := os.Stat(metaJSONPath(dir, b)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(target); err != nil {
+		t.Fatal(err)
+	}
+	// 用非空目录模拟旧 JSON 无法删除，失败时不应发布新索引或遗留新文件。
+	old := metaJSONPath(dir, b)
+	if err := os.Rename(old, old+".bak"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(old, "blocked"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReplaceBook(b.BookID, replacement); err == nil {
+		t.Fatal("未报告旧文件删除失败")
+	}
+	if _, err := os.Stat(target); !os.IsNotExist(err) {
+		t.Errorf("新 JSON 未回滚：%v", err)
+	}
+	if books, _ := s.ListBooks(); len(books) != 1 || books[0].BookID != b.BookID || books[0].GetLastReadPage() != 7 {
+		t.Fatalf("替换失败后书架已变更：%v", books)
+	}
+	if err := os.RemoveAll(old); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(old+".bak", old); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReplaceBook(b.BookID, replacement); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.StoreBookMark(mark); err == nil {
+		t.Fatal("写入了已被替换的旧书")
+	}
+	books, err := s.ListBooks()
+	if err != nil || len(books) != 1 || books[0].GetLastReadPage() != 7 || books[0].BookMarks[0].BookID != replacement.BookID {
+		t.Fatal(books, err)
+	}
 }

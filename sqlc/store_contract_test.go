@@ -259,6 +259,17 @@ func runStoreInterfaceContract(t *testing.T, newStore func(t *testing.T) model.S
 	if err != nil {
 		t.Fatalf("list books: %v", err)
 	}
+	// 统计按配置过滤书库，覆盖空列表与多参数，且排除书组。
+	if db, ok := store.(*StoreDatabase); ok {
+		for _, tc := range []struct {
+			urls []string
+			want int
+		}{{[]string{}, 0}, {[]string{"other"}, 0}, {[]string{"other", storeURL}, 2}} {
+			if n, err := db.CountBooks(tc.urls); err != nil || n != tc.want {
+				t.Fatalf("书籍数=%d，预期 %d，错误=%v", n, tc.want, err)
+			}
+		}
+	}
 	groupCount := 0
 	for _, listed := range allBooks {
 		if listed.Type == model.TypeBooksGroup && listed.StoreUrl == storeURL {

@@ -4,7 +4,6 @@ import (
 	"errors"
 
 	"github.com/yumenaka/comigo/assets/locale"
-	"github.com/yumenaka/comigo/config"
 	"github.com/yumenaka/comigo/model"
 	"github.com/yumenaka/comigo/tools/logger"
 )
@@ -24,25 +23,33 @@ func InitAllStore(cfg ConfigInterface) error {
 	return errors.Join(append(scanErrors, model.IStore.GenerateBookGroup())...)
 }
 
-// AddBooksToStore 添加一组书到书库
-func AddBooksToStore(books []*model.Book) error {
-	for _, book := range books {
-		// 漫画压缩包按图片数过滤；EPUB 可以是没有任何图片的纯文字书。
-		if book.Type == model.TypeZip || book.Type == model.TypeRar ||
-			book.Type == model.TypeCbz || book.Type == model.TypeCbr ||
-			book.Type == model.TypeTar {
-			if len(book.PageInfos) < config.GetCfg().MinImageNum {
-				continue
-			}
+// acceptsPages 保持纯文字 EPUB 和单媒体文件可读，空目录始终不成书。
+func acceptsPages(b *model.Book) bool {
+	switch b.Type {
+	case model.TypeZip, model.TypeRar, model.TypeCbz, model.TypeCbr, model.TypeTar, model.TypeDir:
+		return len(b.PageInfos) >= cfg.GetMinImageNum() && (b.Type != model.TypeDir || len(b.PageInfos) > 0)
+	}
+	return true
+}
+
+// addBooksToStore 先检查页数，再由存储层在同一次写入中迁移书签和替换旧索引。
+func addBooksToStore(books []*model.Book, previous map[string]*model.Book) error {
+	for _, b := range books {
+		b.PageCount = len(b.PageInfos)
+		if !acceptsPages(b) {
+			continue
 		}
-		// 目录类型的书籍，页数小于最小图片数(或1)，跳过添加
-		if book.Type == model.TypeDir {
-			if len(book.PageInfos) < config.GetCfg().MinImageNum || len(book.PageInfos) == 0 {
-				continue
-			}
+		key := b.BookPath
+		if b.RemoteBookID != "" {
+			key = b.RemoteBookID
 		}
-		book.PageCount = len(book.PageInfos)
-		if err := model.IStore.StoreBook(book); err != nil {
+		var err error
+		if old := previous[key]; old != nil {
+			err = model.IStore.ReplaceBook(old.BookID, b)
+		} else {
+			err = model.IStore.StoreBook(b)
+		}
+		if err != nil {
 			return err
 		}
 	}

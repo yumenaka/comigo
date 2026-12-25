@@ -47,6 +47,15 @@ func TestDownloadZipLocalAndWebDAV(t *testing.T) {
 				book.BookPath = "/books"
 				book.RemoteURL = strings.Replace(server.URL, "http://", "webdav://", 1) + "/books"
 			}
+			book.StoreUrl = root
+			if remote {
+				book.StoreUrl = book.RemoteURL
+			}
+			previous := config.CopyCfg()
+			defer config.ReplaceConfig(previous)
+			cfg := config.CopyCfg()
+			cfg.StoreUrls = []string{book.StoreUrl}
+			config.ReplaceConfig(cfg)
 			model.IStore = &zipDownloadStore{book: book}
 			recorder := httptest.NewRecorder()
 			c := echo.New().NewContext(httptest.NewRequest("GET", "/api/download-zip?id=fixture", nil), recorder)
@@ -111,7 +120,7 @@ func TestDownloadZipProxiesRemoteComigo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	model.IStore = &zipDownloadStore{book: &model.Book{BookInfo: model.BookInfo{BookID: "local", RemoteBookID: "original", RemoteStoreKey: key, IsRemote: true, Type: model.TypeDir}}}
+	model.IStore = &zipDownloadStore{book: &model.Book{BookInfo: model.BookInfo{BookID: "local", StoreUrl: storeURL, RemoteBookID: "original", RemoteStoreKey: key, IsRemote: true, Type: model.TypeDir}}}
 	recorder := httptest.NewRecorder()
 	c := echo.New().NewContext(httptest.NewRequest("GET", "/api/download-zip?id=local&remote_store="+url.QueryEscape(key), nil), recorder)
 	if err := DownloadZip(c); err != nil {

@@ -445,15 +445,6 @@ function getLoadedPageRange() {
     }
 }
 
-// 计算屏幕中线在指定图片上的纵向百分比（0=顶部，1=底部）
-function getTrackedPercent(image) {
-    const rect = image.getBoundingClientRect()
-    if (rect.height <= 0) {
-        return 0
-    }
-    return clamp((window.innerHeight / 2 - rect.top) / rect.height, 0, 1)
-}
-
 // isScrollSyncDebug 使用服务端 Debug 开关，避免本地持久化状态绕过设置页。
 function isScrollSyncDebug() {
     return window.ComiGoDebug === true
@@ -470,42 +461,27 @@ function resolveCenterTrackedPage() {
         return null
     }
 
-    let activeImage = null
+    // 页间空隙沿用距离中线最近的图片，百分比也复用同一次测量。
+    let active = null
+    let closestDistance = Infinity
     for (const image of pageImages) {
         const rect = image.getBoundingClientRect()
-        if (rect.height <= 0) {
-            continue
+        if (rect.height <= 0) continue
+        const hit = rect.top <= centerY && rect.bottom >= centerY
+        const distance = Math.abs((rect.top + rect.bottom) / 2 - centerY)
+        if (hit || distance < closestDistance) {
+            active = { image, rect }
+            closestDistance = distance
         }
-        if (rect.top <= centerY && rect.bottom >= centerY) {
-            activeImage = image
-            break
-        }
+        if (hit) break
     }
 
-    if (!activeImage) {
-        let closestDistance = Infinity
-        for (const image of pageImages) {
-            const rect = image.getBoundingClientRect()
-            if (rect.height <= 0) {
-                continue
-            }
-            const imageCenter = (rect.top + rect.bottom) / 2
-            const distance = Math.abs(imageCenter - centerY)
-            if (distance < closestDistance) {
-                closestDistance = distance
-                activeImage = image
-            }
-        }
-    }
-
-    if (!activeImage) {
-        return null
-    }
-
+    if (!active) return null
+    const { image, rect } = active
     return {
-        image: activeImage,
-        pageNum: parseInt(activeImage.dataset.scrollPageNum, 10),
-        percent: getTrackedPercent(activeImage),
+        image,
+        pageNum: parseInt(image.dataset.scrollPageNum, 10),
+        percent: clamp((centerY - rect.top) / rect.height, 0, 1),
     }
 }
 

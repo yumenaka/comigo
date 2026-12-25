@@ -8,6 +8,9 @@ type bookQueries interface {
 	GetBookByID(ctx context.Context, bookID string) (Book, error)
 	UpsertBook(ctx context.Context, arg UpsertBookParams) error
 	ListBooks(ctx context.Context) ([]Book, error)
+	CountBooks(ctx context.Context, stores string) (int64, error)
+	ListBookmarks(ctx context.Context) ([]Bookmark, error)
+	ListPageInfos(ctx context.Context) ([]PageInfo, error)
 	DeleteBook(ctx context.Context, bookID string) error
 	GetPageInfosByBookID(ctx context.Context, bookID string) ([]PageInfo, error)
 	DeletePageInfosByBookID(ctx context.Context, bookID string) error

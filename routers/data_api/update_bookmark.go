@@ -59,7 +59,7 @@ func StoreBookmark(c echo.Context) error {
 // GetAllBookmarks 获取所有书签的 API 处理函数
 func GetAllBookmarks(c echo.Context) error {
 	// 获取所有书籍
-	allBooks, err := model.IStore.ListBooks()
+	allBooks, err := model.ListShelfBooks(true)
 	if err != nil {
 		logger.Infof(locale.GetString("log_error_listing_books"), err)
 		return apiresp.Error(c, http.StatusInternalServerError, "list_books_failed", locale.GetString("err_internal_server"), nil)
@@ -67,15 +67,21 @@ func GetAllBookmarks(c echo.Context) error {
 	// 收集所有书签
 	allMarks := []model.BookinfoWithBookMark{}
 	for _, book := range allBooks {
+		if len(book.BookMarks) == 0 {
+			continue
+		}
+		info := book.BookInfo
+		fillBookmarkCover(&info)
 		for _, mark := range book.BookMarks {
-			info := book.BookInfo
-			info.Cover = book.GetCover()
-			bookinfoWithMark := model.BookinfoWithBookMark{
-				BookInfo: info,
-				BookMark: mark,
-			}
-			allMarks = append(allMarks, bookinfoWithMark)
+			allMarks = append(allMarks, model.BookinfoWithBookMark{BookInfo: info, BookMark: mark})
 		}
 	}
 	return c.JSON(http.StatusOK, allMarks)
+}
+
+// fillBookmarkCover 新索引直接使用扫描封面，仅为书组和缺失的旧封面补查。
+func fillBookmarkCover(info *model.BookInfo) {
+	if info.Type == model.TypeBooksGroup || info.Cover.Name == "" || info.Cover.Name == "unknown.png" {
+		info.Cover = info.GetCover()
+	}
 }

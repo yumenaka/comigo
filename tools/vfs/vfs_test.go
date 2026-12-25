@@ -1,19 +1,21 @@
 package vfs
 
 import (
+	"bytes"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
 	"sync/atomic"
+	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
-	"os"
-	"path/filepath"
-	"sync"
-	"testing"
-
 	"github.com/yumenaka/comigo/tools"
+	"golang.org/x/net/webdav"
 )
 
 // 验证本地文件系统适配器的基础文件操作。
@@ -277,5 +279,95 @@ func TestS3ReadsShareCache(t *testing.T) {
 	fs.cache = nil
 	if _, err := fs.OpenReaderAtSeeker("page.jpg"); err != nil || requests.Load() != 2 {
 		t.Fatalf("无缓存下载失败: %d, %v", requests.Load(), err)
+	}
+}
+
+// 同一路径换内容后重新打开应读到新版本，短片段必须返回错误。
+func TestWebDAVReadFreshRange(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "sample.cbz")
+	dav := &webdav.Handler{FileSystem: webdav.Dir(root), LockSystem: webdav.NewMemLS()}
+	var mode, gets atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "GET" && mode.Load() == 4 {
+			gets.Add(1)
+			r.Header.Del("Range")
+		} else if r.Method == "GET" && mode.Load() != 3 {
+			if got := r.Header.Get("Range"); got != "bytes=2097152-2359295" {
+				t.Errorf("Range=%q", got)
+			}
+			switch mode.Load() {
+			case 1:
+				r.Header.Del("Range")
+			case 2:
+				w.WriteHeader(http.StatusPartialContent)
+				_, _ = w.Write([]byte("short"))
+				return
+			}
+		}
+		dav.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	fs, err := NewWebDAVFS("webdav" + strings.TrimPrefix(srv.URL, "http"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fs.Close()
+	for i, v := range []byte("ABCD") {
+		mode.Store(int32(max(i-1, 0)))
+		data := make([]byte, 4<<20)
+		copy(data[2<<20:], bytes.Repeat([]byte{v}, 64))
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		f, err := fs.OpenReaderAtSeeker("/sample.cbz")
+		if err != nil {
+			t.Fatal(err)
+		}
+		b := make([]byte, 64)
+		_, err = f.ReadAt(b, 2<<20)
+		if i == 3 {
+			if err == nil {
+				t.Fatal("未报告短读")
+			}
+			continue
+		}
+		if err != nil || !bytes.Equal(b, data[2<<20:2<<20+64]) {
+			t.Fatalf("版本 %c: %v %v", v, b, err)
+		}
+	}
+	// 忽略 Range 时顺序下载也只需一次探读和一次连续读取，不能逐段重复跳过前缀。
+	mode.Store(4)
+	f, err := fs.Open("/sample.cbz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	n, err := io.Copy(io.Discard, f)
+	if err != nil || n != 4<<20 || gets.Load() > 2 {
+		t.Fatalf("顺序读 %d bytes, GET=%d, err=%v", n, gets.Load(), err)
+	}
+	if _, err := f.Seek(2<<20, io.SeekStart); err != nil {
+		t.Fatal(err)
+	}
+	var b [1]byte
+	if _, err := f.Read(b[:]); err != nil || b[0] != 'D' {
+		t.Fatal(b, err)
+	}
+	// 小文件读取不分片，重新打开不复用旧字节。
+	mode.Store(3)
+	for _, v := range []string{"first", "other"} {
+		if err := os.WriteFile(path, []byte(v), 0600); err != nil {
+			t.Fatal(err)
+		}
+		f, err := fs.Open("/sample.cbz")
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := io.ReadAll(f)
+		f.Close()
+		if err != nil || string(data) != v {
+			t.Fatal(string(data), err)
+		}
 	}
 }

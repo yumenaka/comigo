@@ -33,11 +33,12 @@ func GetCover(c echo.Context) error {
 		if err != nil {
 			return writeRemoteComigoError(c, err)
 		}
-		data, contentType, err := client.GetBytes("/api/get-cover", remoteComigoQuery(c, localBook.RemoteBookID))
+		resp, err := client.GetResponse(c.Request().Context(), "/api/get-cover", remoteComigoQuery(c, localBook.RemoteBookID), nil)
 		if err != nil {
 			return writeRemoteComigoError(c, err)
 		}
-		return serveCoverBytes(c, contentType, data)
+		defer resp.Body.Close()
+		return c.Stream(resp.StatusCode, resp.Header.Get(echo.HeaderContentType), resp.Body)
 	}
 	result, err := coverutil.GetBookCover(coverutil.Request{BookID: req.bookID, ResizeHeight: req.resizeHeight})
 	if err != nil {
@@ -48,7 +49,7 @@ func GetCover(c echo.Context) error {
 		return apiresp.BadRequest(c, "get_cover_failed", "Get file error: "+err.Error(), nil)
 	}
 
-	return serveCoverBytes(c, result.ContentType, result.Data)
+	return c.Blob(http.StatusOK, result.ContentType, result.Data)
 }
 
 // remoteComigoCoverTarget 解析远端 Comigo 封面目标。
@@ -58,11 +59,11 @@ func remoteComigoCoverTarget(c echo.Context, localBookID string) (*model.Book, *
 	if remoteStoreKey == "" {
 		return nil, nil, false, nil
 	}
-	client, _, err := remoteComigoClientByKey(remoteStoreKey)
+	client, storeURL, err := remoteComigoClientByKey(remoteStoreKey)
 	if err != nil {
 		return nil, nil, true, err
 	}
-	book, err := model.IStore.GetBook(localBookID)
+	book, err := comigo_remote.IndexedBook(storeURL, localBookID)
 	if err != nil {
 		return nil, nil, true, err
 	}
@@ -81,7 +82,7 @@ func remoteComigoCoverTarget(c echo.Context, localBookID string) (*model.Book, *
 
 func remoteComigoBookGroupCoverBook(book *model.Book) (*model.Book, error) {
 	for _, childID := range book.ChildBooksID {
-		childBook, err := model.IStore.GetBook(childID)
+		childBook, err := comigo_remote.IndexedBook(book.StoreUrl, childID)
 		if err != nil {
 			continue
 		}
@@ -110,9 +111,4 @@ func parseCoverRequest(c echo.Context) (coverRequest, error) {
 		}
 	}
 	return req, nil
-}
-
-// serveCoverBytes 统一输出封面字节，Content-Type 由复用的封面解析逻辑返回。
-func serveCoverBytes(c echo.Context, contentType string, imgData []byte) error {
-	return c.Blob(http.StatusOK, contentType, imgData)
 }

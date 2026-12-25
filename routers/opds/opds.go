@@ -58,7 +58,7 @@ type link struct {
 
 // RootHandler 输出 OPDS 1.2 导航 feed，入口只链接到 acquisition feed，避免混合 feed 类型。
 func RootHandler(c echo.Context) error {
-	books, err := model.IStore.ListBooks()
+	books, err := model.ListShelfBooks(false)
 	if err != nil {
 		return apiresp.Error(c, http.StatusInternalServerError, "opds_list_books_failed", err.Error(), nil)
 	}
@@ -89,22 +89,26 @@ func RootHandler(c echo.Context) error {
 // BooksHandler 输出 acquisition feed。未指定书组时返回所有非书组书籍，指定 id 时递归展开该书组。
 func BooksHandler(c echo.Context) error {
 	parentID := c.Param("id")
+	allBooks, err := model.ListShelfBooks(false)
+	if err != nil {
+		return apiresp.Error(c, http.StatusInternalServerError, "opds_list_books_failed", err.Error(), nil)
+	}
 	var books []*model.Book
-	var title string
-	switch parentID {
-	case "":
-		allBooks, err := model.IStore.ListBooks()
-		if err != nil {
-			return apiresp.Error(c, http.StatusInternalServerError, "opds_list_books_failed", err.Error(), nil)
-		}
+	title := "All Books"
+	if parentID == "" {
 		books = nonGroupBooks(allBooks)
-		title = "All Books"
-	default:
-		parent, err := model.IStore.GetBook(parentID)
-		if err != nil || parent.Type != model.TypeBooksGroup {
+	} else {
+		byID := make(map[string]*model.Book, len(allBooks))
+		for _, book := range allBooks {
+			byID[book.BookID] = book
+		}
+		parent := byID[parentID]
+		if parent == nil || parent.Type != model.TypeBooksGroup {
 			return apiresp.Error(c, http.StatusNotFound, "opds_group_not_found", "OPDS group not found", map[string]string{"id": parentID})
 		}
-		books = collectGroupBooks(parent, map[string]bool{})
+		for child := range parent.GroupBooks(func(id string) *model.Book { return byID[id] }) {
+			books = append(books, child)
+		}
 		title = parent.Title
 	}
 	sortBooksByTitle(books)
@@ -251,26 +255,6 @@ func nonGroupBooks(books []*model.Book) []*model.Book {
 		if book.Type != model.TypeBooksGroup {
 			result = append(result, book)
 		}
-	}
-	return result
-}
-
-func collectGroupBooks(group *model.Book, seen map[string]bool) []*model.Book {
-	if group == nil || seen[group.BookID] {
-		return nil
-	}
-	seen[group.BookID] = true
-	result := make([]*model.Book, 0, len(group.ChildBooksID))
-	for _, id := range group.ChildBooksID {
-		child, err := model.IStore.GetBook(id)
-		if err != nil || child == nil {
-			continue
-		}
-		if child.Type == model.TypeBooksGroup {
-			result = append(result, collectGroupBooks(child, seen)...)
-			continue
-		}
-		result = append(result, child)
 	}
 	return result
 }

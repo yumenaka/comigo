@@ -120,3 +120,62 @@ func clientCount() int {
 	defer clientsMu.RUnlock()
 	return len(clients)
 }
+
+// 一个客户端停读且缓冲区写满后，其他两个客户端仍能收到广播和心跳。
+func TestSlowReaderStopsBlockingBroadcast(t *testing.T) {
+	CloseAll()
+	t.Cleanup(CloseAll)
+	e := echo.New()
+	e.GET("/api/ws", WsHandler)
+	server := httptest.NewServer(e)
+	defer server.Close()
+	dial := func() *gorilla.Conn {
+		c, _, err := gorilla.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http")+"/api/ws", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.Close() })
+		return c
+	}
+	slow := dial()
+	waitForClientCount(t, 1)
+	if err := slow.UnderlyingConn().(*net.TCPConn).SetReadBuffer(1024); err != nil {
+		t.Fatal(err)
+	}
+	if err := snapshotClients()[0].conn.UnderlyingConn().(*net.TCPConn).SetWriteBuffer(1024); err != nil {
+		t.Fatal(err)
+	}
+	a, b := dial(), dial()
+	waitForClientCount(t, 3)
+	done := make(chan struct{})
+	start := time.Now()
+	go func() {
+		broadcastMessage(Message{Type: "test", Detail: strings.Repeat("x", maxWebSocketMessageSize/2)}, "")
+		close(done)
+	}()
+	for _, c := range []*gorilla.Conn{a, b} {
+		c.SetReadDeadline(time.Now().Add(4 * time.Second))
+		var msg Message
+		if err := c.ReadJSON(&msg); err != nil || msg.Type != "test" {
+			t.Fatal(err)
+		}
+	}
+	select {
+	case <-done:
+	case <-time.After(4 * time.Second):
+		t.Fatal("慢连接仍阻塞广播")
+	}
+	waitForClientCount(t, 2)
+	t.Log("广播完成并移除停读端", time.Since(start))
+	for _, c := range []*gorilla.Conn{a, b} {
+		if err := c.WriteJSON(Message{Type: "ping"}); err != nil {
+			t.Fatal(err)
+		}
+		var msg Message
+		if err := c.ReadJSON(&msg); err != nil || msg.Detail != "pong!" {
+			t.Fatal(err)
+		}
+	}
+	CloseAll()
+	waitForClientCount(t, 0)
+}

@@ -15,9 +15,7 @@ import (
 	"github.com/yumenaka/comigo/assets/locale"
 	"github.com/yumenaka/comigo/config"
 	"github.com/yumenaka/comigo/model"
-	"github.com/yumenaka/comigo/store"
 	"github.com/yumenaka/comigo/tools"
-	"github.com/yumenaka/comigo/tools/logger"
 )
 
 // DeleteBookFileForWails 把已在页面确认的书籍源文件移到系统垃圾桶。
@@ -25,7 +23,7 @@ func DeleteBookFileForWails(bookID string) (bool, error) {
 	if wailsApp == nil || wailsWindow == nil || bookID == "" {
 		return false, errors.New(locale.GetString("wails_delete_file_not_allowed"))
 	}
-	book, err := model.IStore.GetBook(bookID)
+	book, err := model.GetShelfBook(bookID)
 	if err != nil {
 		return false, err
 	}
@@ -42,8 +40,6 @@ func DeleteBookFileForWails(bookID string) (bool, error) {
 	if err := model.IStore.GenerateBookGroup(); err != nil {
 		return false, err
 	}
-	// 删除后立刻保存，避免重启后从元数据里复活。
-	saveWailsBookMetadata()
 	return true, nil
 }
 
@@ -53,15 +49,6 @@ func DeleteBookFileSuccessMessageForWails() string {
 		return locale.GetString("wails_delete_file_success_android")
 	}
 	return locale.GetString("wails_delete_file_success")
-}
-
-func saveWailsBookMetadata() {
-	if !config.GetCfg().EnableDatabase {
-		if err := store.RamStore.SaveAllBooksMetaJson(); err != nil {
-			logger.Infof(locale.GetString("log_savebooks_error"), err)
-		}
-		return
-	}
 }
 
 // TrashableBookPathForWails 只允许删除当前本地书库内的真实文件，远程书、书籍组和目录不触碰磁盘。

@@ -5,7 +5,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/yumenaka/comigo/assets/locale"
 	"github.com/yumenaka/comigo/tools"
 	"github.com/yumenaka/comigo/tools/logger"
 )
@@ -60,23 +59,6 @@ type BookInfo struct {
 
 	// ===== 元数据 =====
 	CreatedByVersion string `json:"created_by_version"` // 生成数据的 Comigo 版本
-}
-
-// GetAllChildBooksNum 递归获取所有子书籍的数量
-func (b *BookInfo) GetAllChildBooksNum() int {
-	total := 0
-	for _, childID := range b.ChildBooksID {
-		childBook, err := IStore.GetBook(childID)
-		if err != nil {
-			continue
-		}
-		if childBook.Type == TypeBooksGroup {
-			total += childBook.GetAllChildBooksNum()
-		} else {
-			total++
-		}
-	}
-	return total
 }
 
 // setFilePath 初始化 Book 时，设置 BookPath
@@ -136,21 +118,9 @@ func (b *BookInfo) ShortName() string {
 // GetCover 获取封面
 func (b *BookInfo) GetCover() PageInfo {
 	switch b.Type {
-	// 书籍类型为书组的时候，遍历所有子书籍，然后获取第一个子书籍的封面
 	case TypeBooksGroup:
-		bookGroup, err := IStore.GetBook(b.BookID)
-		if err != nil {
-			logger.Infof(locale.GetString("log_error_getting_book_group"), err)
-			return PageInfo{Name: "unknown.png", Url: "/images/unknown.png"}
-		}
-		for _, childID := range bookGroup.ChildBooksID {
-			book, err := IStore.GetBook(childID)
-			if err != nil {
-				// 失效子书不能遮住后续可用的封面。
-				continue
-			}
-			// 递归调用
-			return book.GetCover()
+		for book := range b.GroupBooks(func(id string) *Book { child, _ := IStore.GetBook(id); return child }) {
+			return book.ResolveCover()
 		}
 	case TypeDir, TypeZip, TypeRar, TypeCbz, TypeCbr, TypeTar, TypeEpub:
 		tempBook, err := IStore.GetBook(b.BookID)
@@ -166,8 +136,6 @@ func (b *BookInfo) GetCover() PageInfo {
 		return PageInfo{Name: "audio.png", Url: "/images/audio.png"}
 	case TypeHTML:
 		return PageInfo{Name: "html.png", Url: "/images/html.png"}
-	case TypeUnknownFile:
-		return PageInfo{Name: "unknown.png", Url: "/images/unknown.png"}
 	}
 	return PageInfo{Name: "unknown.png", Url: "/images/unknown.png"}
 }

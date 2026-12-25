@@ -2,6 +2,7 @@ package sqlc
 
 import (
 	"context"
+	"github.com/yumenaka/comigo/model"
 
 	"github.com/yumenaka/comigo/sqlc/postgres"
 )
@@ -26,5 +27,9 @@ func (db *StoreDatabase) write(fn func(*StoreDatabase) error) error {
 	if err := fn(&StoreDatabase{queries: queries}); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	model.LibraryRevision.Add(1)
+	return nil
 }

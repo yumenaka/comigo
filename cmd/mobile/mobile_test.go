@@ -2,9 +2,11 @@ package mobile
 
 import (
 	"encoding/json"
+	"github.com/yumenaka/comigo/store"
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -66,5 +68,43 @@ func TestStartupSchedulesOnlyAfterReady(t *testing.T) {
 	}
 	if !result.Success || result.Running || config.GlobalLibraryScanner.GetInterval() != 0 {
 		t.Fatalf("停止未清理调度: %+v", result)
+	}
+}
+
+// 同一宿主切换配置目录，第二个书库必须为空，切回后原进度不变。
+func TestRestartSeparatesLibraries(t *testing.T) {
+	old, ram, prev, info := config.CopyCfg(), store.RamStore, model.IStore, lastStartInfo
+	t.Setenv("COMIGO_CONFIG_DIR", os.Getenv("COMIGO_CONFIG_DIR"))
+	defer func() {
+		Stop()
+		config.ReplaceConfig(old)
+		store.RamStore = ram
+		model.IStore = prev
+		lastStartInfo = info
+	}()
+	root, a, b := t.TempDir(), t.TempDir(), t.TempDir()
+	for i, dir := range []string{a, b, a} {
+		cfg := StartConfig{ConfigDir: dir, CacheDir: t.TempDir(), DisableLAN: true, Language: "en", StoreUrls: []string{root}}
+		data, _ := json.Marshal(cfg)
+		var result StartResult
+		if err := json.Unmarshal([]byte(Start(string(data))), &result); err != nil || !result.Success {
+			t.Fatal(result, err)
+		}
+		if i == 0 {
+			book := &model.Book{BookInfo: model.BookInfo{BookID: "fixture", BookPath: filepath.Join(root, "sample.cbz"), StoreUrl: root, Type: model.TypeCbz, CreatedByVersion: config.GetVersion()}, BookMarks: model.BookMarks{{Type: model.AutoMark, PageIndex: 7}}}
+			if err := model.IStore.StoreBook(book); err != nil {
+				t.Fatal(err)
+			}
+		}
+		books, err := model.IStore.ListBooks()
+		if err != nil || (dir == b && len(books) != 0) || (dir == a && (len(books) != 1 || books[0].GetLastReadPage() != 7)) {
+			t.Fatalf("启动 %d: %v %v", i, books, err)
+		}
+		if err := json.Unmarshal([]byte(Stop()), &result); err != nil || !result.Success {
+			t.Fatal(result, err)
+		}
+	}
+	if files, _ := filepath.Glob(filepath.Join(b, "metadata", "*", "*.json")); len(files) != 0 {
+		t.Fatalf("串写了 %d 份索引", len(files))
 	}
 }

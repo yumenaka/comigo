@@ -18,48 +18,35 @@ import (
 	"github.com/yumenaka/comigo/tools/logger"
 )
 
-// BookmarkResolver 在一次书架渲染中复用远端书签，避免每张卡片重复请求远端服务。
-type BookmarkResolver struct {
-	remoteMarks map[string]map[string]model.BookMarks
+// shelfIndex 本次请求的书籍与进度，远程进度仅在出现对应卡片时按书库加载。
+type shelfIndex struct {
+	books  map[string]*model.Book
+	remote map[string]map[string]model.BookMarks
 }
 
-func NewBookmarkResolver(storeBookInfos []model.StoreBookInfo, childBookInfos []model.BookInfo) *BookmarkResolver {
-	resolver := &BookmarkResolver{remoteMarks: map[string]map[string]model.BookMarks{}}
-	remoteStoreKeys := map[string]bool{}
-	for _, storeBooks := range storeBookInfos {
-		for _, book := range storeBooks.BookInfos {
-			if book.RemoteStoreKey != "" {
-				remoteStoreKeys[book.RemoteStoreKey] = true
-			}
-		}
+// marks 同一书库的所有卡片共用一次查询。
+func (s shelfIndex) marks(b model.BookInfo) model.BookMarks {
+	if b.RemoteBookID == "" || b.RemoteStoreKey == "" {
+		return s.books[b.BookID].BookMarks
 	}
-	for _, book := range childBookInfos {
-		if book.RemoteStoreKey != "" {
-			remoteStoreKeys[book.RemoteStoreKey] = true
-		}
+	if _, ok := s.remote[b.RemoteStoreKey]; !ok {
+		s.remote[b.RemoteStoreKey] = loadRemoteComigoBookmarks(b.RemoteStoreKey)
 	}
-	for remoteStoreKey := range remoteStoreKeys {
-		resolver.remoteMarks[remoteStoreKey] = loadRemoteComigoBookmarks(remoteStoreKey)
-	}
-	return resolver
+	return s.remote[b.RemoteStoreKey][b.RemoteBookID]
 }
 
-// Get 返回书籍对应的本地或远端书签，远端书签只使用本次渲染已拉取的数据。
-func (resolver *BookmarkResolver) Get(book model.BookInfo) model.BookMarks {
-	if book.RemoteBookID != "" && book.RemoteStoreKey != "" {
-		if resolver != nil && resolver.remoteMarks[book.RemoteStoreKey] != nil {
-			return resolver.remoteMarks[book.RemoteStoreKey][book.RemoteBookID]
-		}
-		return nil
+// childCount 在本次索引中递归统计组内真实书籍。
+func (s shelfIndex) childCount(b model.BookInfo) int {
+	if b.Type != model.TypeBooksGroup {
+		return 0
 	}
-	bookMarks, err := model.IStore.GetBookMarks(book.BookID)
-	if err != nil || bookMarks == nil {
-		return nil
+	n := 0
+	for range b.GroupBooks(func(id string) *model.Book { return s.books[id] }) {
+		n++
 	}
-	return *bookMarks
+	return n
 }
 
-// loadRemoteComigoBookmarks 实时拉取一个远端书库的全部书签，并按远端 BookID 归组。
 func loadRemoteComigoBookmarks(remoteStoreKey string) map[string]model.BookMarks {
 	bookMarksByRemoteID := map[string]model.BookMarks{}
 	storeURL, err := comigo_remote.MatchStoreByKey(config.GetCfg().StoreUrls, remoteStoreKey)
@@ -84,111 +71,64 @@ func loadRemoteComigoBookmarks(remoteStoreKey string) map[string]model.BookMarks
 	return bookMarksByRemoteID
 }
 
-// ShelfHandler 书架页面的处理程序。
-func ShelfHandler(c echo.Context) error {
-	// Set the response content type to HTML.
-	c.Response().Header().Set(echo.HeaderContentType, echo.MIMETextHTML)
-	// 书籍排序方式
-	sortBy := getShelfSortBy(c)
-	// 读取url参数，获取书籍ID
-	bookID := c.Param("id")
-	// 如果没有指定书籍ID，获取顶层书架信息。
-	var storeBookInfos []model.StoreBookInfo
-	var err error
-	if bookID == "" {
-		storeBookInfos, err = store.TopOfShelfInfo(sortBy)
-		if err != nil {
-			logger.Errorf(locale.GetString("err_getbookshelf_error"), err)
-		}
+// ShelfHandler 书架和搜索共享一次书目及书签读取。
+func ShelfHandler(c echo.Context) error { return renderShelf(c, c.Param("id"), "") }
+
+// SearchHandler 空关键词返回原书架。
+func SearchHandler(c echo.Context) error {
+	keyword := strings.TrimSpace(c.QueryParam("keyword"))
+	parent := getShelfParentID(c)
+	if keyword == "" {
+		return c.Redirect(http.StatusFound, getShelfReturnURL(c))
 	}
-	var childBookInfos model.BookInfos
-	// 如果指定了书籍ID，获取子书架信息。
-	if bookID != "" {
-		logger.Infof(locale.GetString("log_get_child_books_for_bookid"), bookID)
-		childBooks, err := store.GetChildBooksInfo(bookID)
-		if err == nil {
-			logger.Infof(locale.GetString("log_get_child_books_count"), bookID, len(*childBooks))
-			childBookInfos = *childBooks
-		}
-		childBookInfos.SortBooks(sortBy)
-		// 无图书的提示（返回主页\上传压缩包\远程下载示例漫画）
-		if err != nil {
-			logger.Infof(locale.GetString("log_get_bookshelf_error"), err)
-			// 渲染 404 页面
-			indexHtml := common.Html(
-				c,
-				error_page.NotFound404(c),
-				[]string{},
-			)
-			return common.RenderHTML(c, indexHtml)
-		}
-	}
-	// 为首页定义模板布局。
-	indexHtml := common.Html(
-		c,
-		ShelfPage(c, model.GetAllBooksNumber(), storeBookInfos, childBookInfos), // define body content
-		[]string{"static/js/shelf.js"},
-	)
-	// 用模板渲染书架页面
-	return common.RenderHTML(c, indexHtml)
+	return renderShelf(c, parent, keyword)
 }
 
-// SearchHandler 书架搜索页面处理程序。
-// 支持两种范围：
-// 1. /search?keyword=xxx               -> 全部顶层书架搜索
-// 2. /search?keyword=xxx&parent=bookID -> 指定子书架搜索
-func SearchHandler(c echo.Context) error {
-	c.Response().Header().Set(echo.HeaderContentType, echo.MIMETextHTML)
-
-	keyword := strings.TrimSpace(c.QueryParam("keyword"))
-	parentID := strings.TrimSpace(c.QueryParam("parent"))
-	if keyword == "" {
-		// 空关键词时回到对应书架，避免渲染无意义的搜索页。
-		if parentID != "" {
-			return c.Redirect(http.StatusFound, config.PrefixPath("/shelf/"+parentID))
-		}
-		return c.Redirect(http.StatusFound, config.PrefixPath("/"))
+// renderShelf 在同一份快照上分组、搜索和计算卡片进度。
+func renderShelf(c echo.Context, parent, keyword string) error {
+	books, err := model.ListShelfBooks(true)
+	if err != nil {
+		return err
 	}
-
-	sortBy := getShelfSortBy(c)
-
-	var (
-		storeBookInfos []model.StoreBookInfo
-		childBookInfos model.BookInfos
-		nowBookNum     int
-		err            error
-	)
-
-	// parent 为空：在顶层书架中搜索
-	if parentID == "" {
-		storeBookInfos, err = store.TopOfShelfInfo(sortBy)
+	idx := shelfIndex{books: make(map[string]*model.Book, len(books)), remote: make(map[string]map[string]model.BookMarks)}
+	count := 0
+	for _, b := range books {
+		idx.books[b.BookID] = b
+		if b.Type != model.TypeBooksGroup {
+			count++
+		}
+	}
+	var shelves []model.StoreBookInfo
+	var children model.BookInfos
+	order := getShelfSortBy(c)
+	if parent == "" {
+		shelves, err = store.TopShelves(books, order)
 		if err != nil {
 			logger.Errorf(locale.GetString("err_getbookshelf_error"), err)
 		}
-		storeBookInfos = filterStoreBookInfosByKeyword(storeBookInfos, keyword)
-		nowBookNum = countStoreBookInfos(storeBookInfos)
-	}
-
-	// parent 不为空：仅在子书架中搜索
-	if parentID != "" {
-		logger.Infof(locale.GetString("log_get_child_books_for_bookid"), parentID)
-		childBooks, childErr := store.GetChildBooksInfo(parentID)
-		if childErr != nil {
-			logger.Infof(locale.GetString("log_get_bookshelf_error"), childErr)
+		if keyword != "" {
+			shelves = filterStoreBookInfosByKeyword(shelves, keyword)
+			count = countStoreBookInfos(shelves)
+		}
+	} else {
+		group := idx.books[parent]
+		if group == nil || len(group.ChildBooksID) == 0 {
 			return renderShelfNotFound(c)
 		}
-
-		childBookInfos = filterBookInfosByKeyword(*childBooks, keyword)
-		childBookInfos.SortBooks(sortBy)
-		nowBookNum = len(childBookInfos)
+		for _, id := range group.ChildBooksID {
+			b := idx.books[id]
+			if b == nil {
+				return renderShelfNotFound(c)
+			}
+			children = append(children, b.BookInfo)
+		}
+		children = filterBookInfosByKeyword(children, keyword)
+		children.SortBooks(order, books...)
+		if keyword != "" {
+			count = len(children)
+		}
 	}
-
-	indexHtml := common.Html(
-		c,
-		ShelfPage(c, nowBookNum, storeBookInfos, childBookInfos),
-		[]string{"static/js/shelf.js"},
-	)
-	return common.RenderHTML(c, indexHtml)
+	return common.RenderHTML(c, common.Html(c, ShelfPage(c, count, shelves, children, idx), []string{"static/js/shelf.js"}))
 }
 
 // getShelfSortBy 获取书架排序方式（与原书架页面保持一致）。
@@ -277,7 +217,7 @@ func getShelfParentID(c echo.Context) string {
 }
 
 func isShelfSearchPage(c echo.Context) bool {
-	return c.Path() == "/search"
+	return config.StripBasePath(c.Path()) == "/search"
 }
 
 // getShelfHeaderTitle 根据当前页面上下文生成标题文本。

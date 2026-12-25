@@ -1,14 +1,14 @@
 package data_api
 
 import (
+	"net/http"
+
 	"github.com/labstack/echo/v4"
-	"github.com/yumenaka/comigo/config"
 	"github.com/yumenaka/comigo/model"
 	"github.com/yumenaka/comigo/routers/apiresp"
 	"github.com/yumenaka/comigo/tools/comigo_remote"
 	"github.com/yumenaka/comigo/tools/file"
 	"github.com/yumenaka/comigo/tools/logger"
-	"net/http"
 )
 
 // GetBook 相关参数：
@@ -36,10 +36,9 @@ func GetBook(c echo.Context) error {
 		}
 		return apiresp.Success(c, "ok", "book retrieved", comigo_remote.LocalizeBook(storeURL, remoteBook, localBook))
 	}
-	model.ClearBookWhenStoreUrlNotExist(config.GetCfg().StoreUrls)
-	model.ClearBookNotExist()
+
 	// 获取书籍信息
-	b, err := model.IStore.GetBook(id)
+	b, err := model.GetShelfBook(id)
 	if err != nil {
 		logger.Infof("%s", err)
 		return apiresp.Error(c, http.StatusNotFound, "book_not_found", "id not found", map[string]string{"id": id})
@@ -60,13 +59,18 @@ func GetBook(c echo.Context) error {
 
 // GetBooks 返回当前书籍索引；完整分页信息通过单本资源获取。
 func GetBooks(c echo.Context) error {
-	books, err := model.IStore.ListBooks()
+	books, err := model.ListShelfBooks(false)
 	if err != nil {
 		return err
 	}
 	infos := make([]model.BookInfo, 0, len(books))
 	for _, book := range books {
-		infos = append(infos, book.CloneForView().BookInfo)
+		info := book.BookInfo
+		// 书目不复制整本页面，空子书列表沿用原接口的 null。
+		if len(info.ChildBooksID) == 0 {
+			info.ChildBooksID = nil
+		}
+		infos = append(infos, info)
 	}
 	return c.JSON(http.StatusOK, echo.Map{"books": infos})
 }

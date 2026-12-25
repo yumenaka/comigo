@@ -35,11 +35,12 @@ func ScrollPage(c echo.Context, book *model.Book, loadMode string, pagedIndex in
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
+		nav := common.ReaderNavigation(book)
 		templ_7745c5c3_Err = InsertData(book, tools.GetServerInfo(
 			tools.ServerInfoParams{
 				Cfg:            config.GetCfg(),
 				Version:        config.GetVersion(),
-				AllBooksNumber: model.GetAllBooksNumber(),
+				AllBooksNumber: nav.Count,
 				ClientIP:       c.RealIP(),
 			})).Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
@@ -51,14 +52,14 @@ func ScrollPage(c echo.Context, book *model.Book, loadMode string, pagedIndex in
 		}
 		if book != nil {
 			templ_7745c5c3_Err = common.Header(
-				common.HeaderBackSortLeft(common.GetReturnUrl(book.BookInfo.BookID)),
-				common.HeaderQuickJumpTitleRemote(common.GetBookTitle(book.BookInfo.BookID), book.BookInfo.BookID, common.QuickJumpBarBooks(book), book.BookInfo.IsRemote),
+				common.HeaderBackSortLeft(nav.ReturnURL),
+				common.HeaderQuickJumpTitleRemote(book.Title, book.BookInfo.BookID, nav.Siblings, book.BookInfo.IsRemote),
 				common.HeaderDefaultRight(),
 			).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = MainArea(c, book, loadMode, pagedIndex, pageLimit).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = MainArea(c, book, loadMode, pagedIndex, pageLimit, nav.Siblings).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -68,7 +69,7 @@ func ScrollPage(c echo.Context, book *model.Book, loadMode string, pagedIndex in
 			return templ_7745c5c3_Err
 		}
 		if book != nil {
-			templ_7745c5c3_Err = common.Drawer(c, book, ScrollLoadModeControls(), DrawerSlot(c, book), true, common.GetReturnUrl(book.BookInfo.BookID)).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = common.Drawer(c, book, ScrollLoadModeControls(), DrawerSlot(c, book), true, nav.ReturnURL).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -114,31 +115,6 @@ func InsertData(bookData any, serverStatus any) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-		}
-		return nil
-	})
-}
-
-func InsertRawJSONScript(data string) templ.Component {
-	return templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
-		templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
-		if templ_7745c5c3_CtxErr := ctx.Err(); templ_7745c5c3_CtxErr != nil {
-			return templ_7745c5c3_CtxErr
-		}
-		templ_7745c5c3_Buffer, templ_7745c5c3_IsBuffer := templruntime.GetBuffer(templ_7745c5c3_W)
-		if !templ_7745c5c3_IsBuffer {
-			defer func() {
-				templ_7745c5c3_BufErr := templruntime.ReleaseBuffer(templ_7745c5c3_Buffer)
-				if templ_7745c5c3_Err == nil {
-					templ_7745c5c3_Err = templ_7745c5c3_BufErr
-				}
-			}()
-		}
-		ctx = templ.InitializeContext(ctx)
-		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<script>\n\t\t@templ.Raw(data)\n\t</script>")
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
 		}
 		return nil
 	})

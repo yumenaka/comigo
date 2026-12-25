@@ -10,7 +10,7 @@
 # ============================================================================
 # 第一阶段: 前端构建
 # ============================================================================
-FROM --platform=$BUILDPLATFORM alpine:3.24 AS frontend-builder
+FROM --platform=$BUILDPLATFORM alpine:3.25 AS frontend-builder
 
 WORKDIR /build
 
@@ -26,13 +26,13 @@ COPY assets/ ./assets/
 COPY .postcssrc ./
 COPY templ/ ./templ/
 
-# 安装依赖并构建前端资源
-RUN bun install && bun run dev
+# 发布构建只生成优化后的 JS 和 CSS，构建上下文排除本机 assets/dist。
+RUN bun install --frozen-lockfile && bun run build --no-source-maps
 
 # ============================================================================
 # 第二阶段: Go 构建
 # ============================================================================
-FROM --platform=$BUILDPLATFORM golang:1.27.3-alpine3.24 AS go-builder
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine3.25 AS go-builder
 
 # 构建参数：版本号
 ARG VERSION
@@ -53,7 +53,7 @@ RUN go mod download
 COPY . .
 
 # 从前端构建阶段复制构建产物
-COPY --from=frontend-builder /build/assets/ ./assets/
+COPY --from=frontend-builder /build/assets/dist/ ./assets/dist/
 
 # 构建本地阅读器 wasm，并复制与当前 Go 版本匹配的 wasm_exec.js。
 # 这两个文件会通过 go:embed 打包进最终二进制，必须在 go build 前生成。
@@ -82,7 +82,7 @@ RUN if [ -z "$VERSION" ]; then \
 # ============================================================================
 # 第三阶段: 运行时镜像
 # ============================================================================
-FROM alpine:3.24
+FROM alpine:3.25
 
 # 构建参数：版本号（从构建阶段传递）
 ARG VERSION
